@@ -12,14 +12,14 @@ body:
     attributes:
       label: dsh-tui version
       description: Run `dsh plugin --profile tui why @lk251066/dsh-tui`.
-      placeholder: 1.8.1
+      placeholder: 1.8.3
     validations:
       required: true
   - type: input
     id: dsh-version
     attributes:
       label: dsh version
-      placeholder: 0.1.0-rc.6
+      placeholder: 0.1.0-rc.8
     validations:
       required: true
   - type: input

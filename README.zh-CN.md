@@ -14,6 +14,8 @@
 
 ## 快速开始
 
+**兼容性**　插件 `1.8.3` 已验证搭配宿主 `0.1.0-rc.8`。宿主 `0.3.0-rc.4` 会拒绝安装。若你使用其他版本，请用下方固定版本的 npx 命令和独立的 `tui-183` 配置，保留原配置。不要强制忽略版本检查。
+
 运行前需要 Node.js `^22.19.0 || >=24.0.0`，并在仓库之外配置 `DEEPSEEK_API_KEY`。
 
 如果已经安装 [`dsh` CLI](https://github.com/deepseek-ai/deepseek-harness)，只需安装一次插件及其 profile 配置层：
@@ -28,11 +30,11 @@ dsh plugin --profile tui add @lk251066/dsh-tui
 dsh --profile tui
 ```
 
-没有全局安装 dsh 时，可以通过 `npx` 使用同一个 profile：
+也可以通过 `npx` 创建单独的配置：
 
 ```bash
-npx -y @deepseek-ai/dsh@latest plugin --profile tui add @lk251066/dsh-tui
-npx -y @deepseek-ai/dsh@latest --profile tui
+npx -y @deepseek-ai/dsh@0.1.0-rc.8 plugin --profile tui-183 add @lk251066/dsh-tui@1.8.3
+npx -y @deepseek-ai/dsh@0.1.0-rc.8 --profile tui-183
 ```
 
 这个包同时包含 TUI 插件和 `cordis.patch.yml` profile 配置层，不需要安装第二个 bundle 包。

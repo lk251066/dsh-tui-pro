@@ -63,6 +63,7 @@ export class ClipboardImageError extends Error {
 
 /** Options for reading one image from the system clipboard. */
 export interface ReadClipboardImageOptions {
+  readonly env?: NodeJS.ProcessEnv
   readonly maxBytes: number
   readonly platform?: NodeJS.Platform
   readonly runner?: ClipboardCommandRunner
@@ -317,8 +318,14 @@ export async function readClipboardImage(options: ReadClipboardImageOptions): Pr
       return readWindows(runner, options.maxBytes, options.signal)
     case 'darwin':
       return readMacos(runner, options.maxBytes, options.signal)
-    case 'linux':
+    case 'linux': {
+      const env = options.env ?? process.env
+      // A Wayland helper can be installed on an X11-only session and fail before reading any targets.
+      if (env.DISPLAY && !env.WAYLAND_DISPLAY && !env.WAYLAND_SOCKET && env.XDG_SESSION_TYPE !== 'wayland') {
+        return readLinuxWith('xclip', runner, options.maxBytes, options.signal)
+      }
       return readLinux(runner, options.maxBytes, options.signal)
+    }
     default:
       throw new ClipboardImageError(
         'PROGRAM_NOT_FOUND',

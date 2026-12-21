@@ -10,6 +10,10 @@ const testRoot = resolve(repoRoot, process.env.DSH_PUBLIC_SMOKE_ROOT ?? '.test-r
 const hostRoot = join(testRoot, 'host')
 const dshHome = join(testRoot, 'home')
 const profile = 'tui-public-smoke'
+const hostVersion = process.env.DSH_TEST_HOST_VERSION ?? '0.1.0-rc.8'
+if (!/^\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?$/.test(hostVersion)) {
+  throw new Error('DSH_TEST_HOST_VERSION must be an exact numeric release or prerelease version')
+}
 
 const relativeTarget = relative(repoRoot, testRoot)
 if (relativeTarget === '' || relativeTarget.startsWith('..') || isAbsolute(relativeTarget)) {
@@ -70,7 +74,7 @@ const installArgs = [
   '--config.auto-install-peers=true',
   '--config.strict-peer-dependencies=false',
   '--registry=https://registry.npmjs.org',
-  '@deepseek-ai/dsh@0.1.0-rc.8',
+  `@deepseek-ai/dsh@${hostVersion}`,
 ]
 const installCommand = process.platform === 'win32' ? process.env.ComSpec ?? 'cmd.exe' : 'pnpm'
 const installCommandArgs = process.platform === 'win32' ? ['/d', '/s', '/c', 'pnpm', ...installArgs] : installArgs
@@ -122,4 +126,4 @@ for (const moduleError of ['Cannot find package', 'ERR_MODULE_NOT_FOUND']) {
   if (launch.output.includes(moduleError)) throw new Error(`public-host launch failed module resolution:\n${launch.output}`)
 }
 
-console.log(`Verified @lk251066/dsh-tui@${packageManifest.version} with @deepseek-ai/dsh@0.1.0-rc.8.`)
+console.log(`Verified @lk251066/dsh-tui@${packageManifest.version} with @deepseek-ai/dsh@${hostVersion}.`)

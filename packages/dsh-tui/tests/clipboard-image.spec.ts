@@ -79,6 +79,16 @@ describe('readClipboardImage', () => {
     )
   })
 
+  it('uses xclip directly on X11 even when a nonfunctional wl-paste is installed', async () => {
+    const runner = vi.fn<ClipboardCommandRunner>(async command => {
+      if (command.file === 'wl-paste') return result(new Uint8Array(), 'Failed to connect to Wayland', 1)
+      return result(command.args.includes('TARGETS') ? Buffer.from('image/png') : PNG)
+    })
+    await expect(readClipboardImage({ platform: 'linux', env: { DISPLAY: ':0' }, maxBytes: 1024, runner }))
+      .resolves.toMatchObject({ mediaType: 'image/png' })
+    expect(runner.mock.calls.map(([command]) => command.file)).toEqual(['xclip', 'xclip'])
+  })
+
   it('uses xclip when wl-paste is not installed', async () => {
     const commands: ClipboardCommand[] = []
     const runner: ClipboardCommandRunner = async (command) => {
@@ -88,7 +98,7 @@ describe('readClipboardImage', () => {
       return result(PNG)
     }
 
-    await expect(readClipboardImage({ platform: 'linux', maxBytes: 1024, runner }))
+    await expect(readClipboardImage({ platform: 'linux', env: { WAYLAND_DISPLAY: 'wayland-0', DISPLAY: ':0' }, maxBytes: 1024, runner }))
       .resolves.toMatchObject({ mediaType: 'image/png' })
     expect(commands).toEqual([
       { file: 'wl-paste', args: ['--list-types'] },
@@ -100,7 +110,7 @@ describe('readClipboardImage', () => {
   it('reports both Linux helper requirements when neither is installed', async () => {
     const runner: ClipboardCommandRunner = async command => Promise.reject(missing(command.file))
 
-    const failure = readClipboardImage({ platform: 'linux', maxBytes: 1024, runner })
+    const failure = readClipboardImage({ platform: 'linux', env: { WAYLAND_DISPLAY: 'wayland-0', DISPLAY: ':0' }, maxBytes: 1024, runner })
     await expect(failure).rejects.toMatchObject({
       code: 'PROGRAM_NOT_FOUND',
       message: expect.stringContaining('wl-paste or xclip'),
@@ -112,7 +122,7 @@ describe('readClipboardImage', () => {
       .mockResolvedValueOnce(result(Uint8Array.from(Buffer.from('text/plain\nimage/gif\nimage/jpeg\n'))))
       .mockResolvedValueOnce(result(JPEG))
 
-    await expect(readClipboardImage({ platform: 'linux', maxBytes: 1024, runner }))
+    await expect(readClipboardImage({ platform: 'linux', env: { WAYLAND_DISPLAY: 'wayland-0', DISPLAY: ':0' }, maxBytes: 1024, runner }))
       .resolves.toMatchObject({ mediaType: 'image/jpeg', name: 'clipboard.jpg' })
     expect(runner.mock.calls[1]?.[0]).toEqual({
       file: 'wl-paste',
@@ -125,7 +135,7 @@ describe('readClipboardImage', () => {
       result(Uint8Array.from(Buffer.from('text/plain\ntext/html\n'))),
     )
 
-    const failure = readClipboardImage({ platform: 'linux', maxBytes: 1024, runner })
+    const failure = readClipboardImage({ platform: 'linux', env: { WAYLAND_DISPLAY: 'wayland-0', DISPLAY: ':0' }, maxBytes: 1024, runner })
     await expect(failure).rejects.toMatchObject({ code: 'NO_IMAGE' })
     expect(runner).toHaveBeenCalledOnce()
   })

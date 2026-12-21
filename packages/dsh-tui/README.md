@@ -8,6 +8,8 @@ A multi-session terminal workbench plugin and profile bundle for [DeepSeek Harne
 
 ## Install
 
+**Compatibility** · Plugin `1.8.3` was tested with host `0.1.0-rc.8`. Host `0.3.0-rc.4` rejects this plugin. If your global version differs, use the pinned npx commands below with the separate `tui-183` profile. Keep version checks enabled.
+
 This package requires Node.js `^22.19.0 || >=24.0.0`, the `dsh` CLI, and `DEEPSEEK_API_KEY` configured outside the package.
 
 ```bash
@@ -18,8 +20,8 @@ dsh --profile tui
 Without a global dsh installation:
 
 ```bash
-npx -y @deepseek-ai/dsh@latest plugin --profile tui add @lk251066/dsh-tui
-npx -y @deepseek-ai/dsh@latest --profile tui
+npx -y @deepseek-ai/dsh@0.1.0-rc.8 plugin --profile tui-183 add @lk251066/dsh-tui@1.8.3
+npx -y @deepseek-ai/dsh@0.1.0-rc.8 --profile tui-183
 ```
 
 The package declares its own `dsh.bundle.patch`; a separate bundle package is neither required nor supported.

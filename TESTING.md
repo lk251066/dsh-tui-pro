@@ -1,5 +1,18 @@
 # Verification Guide
 
+## Host compatibility and upgrade checks
+
+Run `pnpm run pack:artifact` before `pnpm run verify:public-host`. The default host is `0.1.0-rc.8`. To test a specific future host, set `DSH_TEST_HOST_VERSION` to its exact version for the smoke command. The disposable test home is inside the repository. Never point it at a real profile.
+
+| Host | Plugin | Observed result on Windows |
+| --- | --- | --- |
+| 0.1.0-rc.8 | 1.8.3 | Profile installation, plugin resolution, config dump and non-interactive load passed |
+| 0.3.0-rc.4 | 1.8.3 | Host rejected the plugin at installation due to incompatible peer requirements |
+
+For the next migration, compare the host package interfaces and update the affected call sites together. Require the smoke test, a real PTY session and a disposable profile resume test before advertising a new version. Keep version checks enabled.
+
+The Linux clipboard regression uses an injected command runner. For desktop acceptance paste an image on an X11-only session with both helpers installed, then on Wayland with XWayland enabled. Verify that an empty Wayland clipboard does not read an unrelated X11 clipboard.
+
 `@lk251066/dsh-tui` is a Cordis plugin and dsh profile bundle. Verification must cover the source tree, packed npm artifact, dsh profile composition, and interactive terminal behavior.
 
 ## 1.8.3 source verification
