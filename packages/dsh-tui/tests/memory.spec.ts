@@ -1,9 +1,10 @@
+import { mountSessions, mountNativeTools, executeTool } from './session-fixture.ts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
-import { CallId } from '@deepseek-ai/dsh-llm'
+import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import Storage from '@deepseek-ai/dsh-storage'
 import * as StorageDomain from '@deepseek-ai/dsh-storage-domain'
@@ -199,11 +200,13 @@ describe('TUI memory persistence', () => {
 describe('TUI memory agent scope', () => {
   it('installs and executes all four memory tools, then removes every contribution', async () => {
     const { ctx, memory } = await harness(await freshRoot())
+    await mountSessions(ctx)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRegistry)
+    mountNativeTools(ctx)
 
     const dispose = memory.installTools(ctx)
-    expect(ctx.tools.schemas().map(schema => schema.name)).toEqual([
+    expect(ctx.tools.getAll().map(schema => schema.name)).toEqual([
       'memory_save',
       'memory_search',
       'memory_update',
@@ -214,8 +217,8 @@ describe('TUI memory agent scope', () => {
 
     const clock = vi.spyOn(Date, 'now')
     clock.mockReturnValueOnce(1_000)
-    const saved = await ctx.tools.execute({
-      callId: CallId('memory-save'),
+    const saved = await executeTool(ctx, {
+      callId: ToolCallId('memory-save'),
       name: 'memory_save',
       arguments: { text: 'likes espresso', tags: [' Coffee '] },
       signal: new AbortController().signal,
@@ -225,8 +228,8 @@ describe('TUI memory agent scope', () => {
     clock.mockReturnValueOnce(2_000)
     await memory.add('owns a coffee grinder', ['coffee'])
 
-    const searched = await ctx.tools.execute({
-      callId: CallId('memory-search'),
+    const searched = await executeTool(ctx, {
+      callId: ToolCallId('memory-search'),
       name: 'memory_search',
       arguments: { query: 'coffee', limit: 1 },
       signal: new AbortController().signal,
@@ -240,8 +243,8 @@ describe('TUI memory agent scope', () => {
 
     clock.mockReturnValue(3_000)
     const savedId = String((saved.value as { id: string }).id)
-    const updated = await ctx.tools.execute({
-      callId: CallId('memory-update'),
+    const updated = await executeTool(ctx, {
+      callId: ToolCallId('memory-update'),
       name: 'memory_update',
       arguments: { id: savedId, text: 'likes filter coffee', tags: [' Brew '] },
       signal: new AbortController().signal,
@@ -249,8 +252,8 @@ describe('TUI memory agent scope', () => {
     expect(updated.isError).toBe(false)
     expect(updated.value).toEqual({ id: savedId, text: 'likes filter coffee', tags: ['brew'] })
 
-    const deleted = await ctx.tools.execute({
-      callId: CallId('memory-delete'),
+    const deleted = await executeTool(ctx, {
+      callId: ToolCallId('memory-delete'),
       name: 'memory_delete',
       arguments: { id: savedId },
       signal: new AbortController().signal,
@@ -262,7 +265,7 @@ describe('TUI memory agent scope', () => {
       .toContain('owns a coffee grinder')
 
     await dispose()
-    expect(ctx.tools.schemas().map(schema => schema.name)).toEqual([])
+    expect(ctx.tools.getAll().map(schema => schema.name)).toEqual([])
     expect((await ctx.systemPrompt.assemble()).sections.map(section => section.name))
       .not.toEqual(expect.arrayContaining(['tool:memory', 'memory:recalled']))
     await expect(Promise.resolve(dispose())).resolves.toBeUndefined()
@@ -271,8 +274,10 @@ describe('TUI memory agent scope', () => {
 
   it('keeps the shared store after one agent scope is disabled', async () => {
     const { ctx, memory } = await harness(await freshRoot())
+    await mountSessions(ctx)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRegistry)
+    mountNativeTools(ctx)
     const first = memory.installTools(ctx)
     await memory.add('survives scope disposal')
     await first()

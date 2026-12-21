@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Markdown, visibleWidth } from '@earendil-works/pi-tui'
-import { CallId, createToolResultMessage } from '@deepseek-ai/dsh-llm'
+import { ToolCallId, createToolResultMessage } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import {
   CollapsedToolGroupComponent,
@@ -23,7 +23,7 @@ const STAMP = new Date(2026, 6, 21, 12, 30, 0).getTime()
 
 function toolResult(text: string): Extract<SessionEvent, { type: 'tool/result' }>['data'] {
   const message = createToolResultMessage({
-    callId: CallId('call-1'),
+    callId: ToolCallId('call-1'),
     content: [{ type: 'text', text }],
     isError: false,
   })
@@ -198,7 +198,7 @@ describe('ToolCardComponent header tones', () => {
       turn: 1,
       step: 1,
       message: createToolResultMessage({
-        callId: CallId('call-1'),
+        callId: ToolCallId('call-1'),
         content: [{ type: 'text', text: 'boom' }],
         isError: true,
       }),

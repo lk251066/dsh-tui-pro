@@ -7,7 +7,7 @@
  * @module @deepseek-ai/dsh-tui/chat/model-command
  */
 
-import type { ModelSelection, ModelSelectionRef } from '@deepseek-ai/dsh-agent'
+import type { ModelSelection } from '@deepseek-ai/dsh-agent'
 import { errorChain, LlmError, type ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import type { TuiOverlaySession } from '../extension/types.ts'
 import { displayText } from '../components/text.ts'
@@ -21,6 +21,11 @@ import {
   type ModelDialogSelection,
 } from '../components/dialogs.ts'
 import type { ChannelNotice, ChatChannelDeps } from './channel.ts'
+
+/** A live binding to the selected agent's durable model choice. */
+export interface ModelSelectionRef {
+  current: ModelSelection | undefined
+}
 
 /** Collaborators the model controller needs from the chat channel. */
 export interface ModelControllerDeps extends ChatChannelDeps, ChannelNotice {

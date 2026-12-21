@@ -14,18 +14,27 @@
 
 ## 快速开始
 
-**兼容性**　插件 1.8.3 配合宿主 0.1.0-rc.8 使用。0.3.0-rc.4 会拒绝安装。仅指定旧宿主版本仍可能下载不兼容的 Cordis 依赖，导致启动失败。以下命令使用锁定的依赖和独立配置，不改全局版本。
+**源码预览版 2.0.0-rc.1** 适配 `@deepseek-ai/dsh@0.3.0-rc.4`。上面的 npm 徽章显示已发布的版本。试用预览版请先克隆仓库，准备 Node.js `^24.22.3 || >=26.13.1` 和 pnpm 11.7.0，然后在仓库根目录执行以下命令。
 
-准备 Node.js 24、pnpm 11，并在仓库外配置 `DEEPSEEK_API_KEY`。克隆后，在仓库根目录运行下面的命令。只需安装一次。
+安装和启动前请将 `DSH_HOME` 指向单独的目录。同一目录下的不同配置会共享会话存储。请备份旧目录，在副本上确认迁移结果后再处理原始数据。需要真实对话时，在仓库外配置 `DEEPSEEK_API_KEY`。
+
+```bash
+pnpm install --frozen-lockfile
+pnpm run pack:artifact
+pnpm --dir compat/dsh-0.3-rc4 install --frozen-lockfile --ignore-scripts
+node compat/dsh-0.3-rc4/node_modules/@deepseek-ai/dsh/lib/bin.js plugin --profile tui-203 add ./packages/lk251066-dsh-tui-2.0.0-rc.1.tgz
+node compat/dsh-0.3-rc4/node_modules/@deepseek-ai/dsh/lib/bin.js --profile tui-203
+```
+
+在其他项目里启动时，保持相同的 `DSH_HOME`，在项目目录用 `bin.js` 的绝对路径运行最后一条命令。新版沿用宿主保存的模型设置，需在交互终端启动。
+
+### 旧版安装
+
+插件 1.8.3 继续配合锁定的宿主 0.1.0-rc.8 使用。请给旧版使用独立的 `DSH_HOME`，避免混用两代插件和宿主。
 
 ```bash
 pnpm --dir compat/rc8 install --frozen-lockfile --ignore-scripts
 node compat/rc8/node_modules/@deepseek-ai/dsh/lib/bin.js plugin --profile tui-183 add @lk251066/dsh-tui@1.8.3
-```
-
-启动时请在你的项目目录使用上面 bin.js 的绝对路径。仓库内的启动示例
-
-```bash
 node compat/rc8/node_modules/@deepseek-ai/dsh/lib/bin.js --profile tui-183
 ```
 

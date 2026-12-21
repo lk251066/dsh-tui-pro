@@ -1,7 +1,9 @@
-import { createUserMessage, MessageId , createMessage } from '@deepseek-ai/dsh-llm'
+import { createSession, mountSessions, testModel, mountNativeTools } from './session-fixture.ts'
+import { createUserMessage, MessageId, createMessage, LlmAttemptId, type StreamChunk, AssistantStreamAccumulator } from '@deepseek-ai/dsh-llm'
 import { Context } from '@deepseek-ai/cordis'
 import type { Terminal } from '@earendil-works/pi-tui'
 import AgentRegistry, {
+  agentEvents,
   type Agent,
   type AgentCancelCause,
   type AgentOptions,
@@ -15,7 +17,7 @@ import type {
   LlmResolvedModelInfo,
 } from '@deepseek-ai/dsh-llm'
 import CommandService from '@deepseek-ai/dsh-commands'
-import SessionStore, { SessionId, type Session, type SessionHeader, type UserMessage } from '@deepseek-ai/dsh-session'
+import { SessionId, type Session, type SessionHeader, type UserMessage } from '@deepseek-ai/dsh-session'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRegistry, { type ToolDefinition } from '@deepseek-ai/dsh-tools'
 import UserInteractionService from '@deepseek-ai/dsh-user-questions'
@@ -68,7 +70,7 @@ export interface TuiHarnessOptions {
   /** Provide a fake `sessionPersistence` service so resume surfaces can list sessions. */
   sessionPersistence?: {
     list(): Promise<SessionHeader[]>
-    load?(id: ReturnType<typeof SessionId>): Promise<{ meta: SessionHeader; events: Session['events'] }>
+    load?(id: ReturnType<typeof SessionId>): Promise<{ meta: SessionHeader; events: ReturnType<Session['snapshotEvents']> }>
     /** Per-session artifact location for mtime-based activity; defaults to none. */
     locate?(meta: SessionHeader): { kind: string; path: string } | undefined
   }
@@ -112,7 +114,7 @@ export async function createTuiTestHarness<TerminalType extends Terminal, Exit e
   options: TuiHarnessOptions = {},
 ): Promise<TuiHarness<TerminalType, Exit>> {
   const ctx = new Context()
-  await ctx.plugin(SessionStore)
+  await mountSessions(ctx)
   await ctx.plugin(AgentRegistry)
   await ctx.plugin(CommandService)
   await ctx.plugin(UserInteractionService)
@@ -132,6 +134,7 @@ export async function createTuiTestHarness<TerminalType extends Terminal, Exit e
   if (options.configureContext === undefined) {
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRegistry)
+    mountNativeTools(ctx)
     for (const tool of Object.values(options.tools ?? {})) ctx.tools.register(tool)
   } else {
     await options.configureContext(ctx)
@@ -165,26 +168,41 @@ export async function createTuiTestHarness<TerminalType extends Terminal, Exit e
     } as never)
   }
   if (ctx.get('systemPrompt') === undefined) await ctx.plugin(SystemPrompt)
+  // Mirror the host agent loop's capture of a step's selected route.
+  ctx.systemPrompt.variable('provider', context => context.modelSelection?.provider ?? context.agent?.options.provider)
+  ctx.systemPrompt.variable('model', context => context.modelSelection?.model ?? context.agent?.options.model)
   if (options.sessionPersistence !== undefined) {
     const persistence = options.sessionPersistence
+    const snapshot = (header: SessionHeader) => ({
+      header, revision: 'fixture', location: persistence.locate?.(header),
+    })
+    const load = async (id: SessionId) => {
+      if (persistence.load === undefined) throw new Error('session not found')
+      return persistence.load(id)
+    }
     ctx.provide('sessionPersistence', {
-      ...persistence,
-      locate: (meta: SessionHeader) => persistence.locate?.(meta),
-      create: () => Promise.resolve(),
-      append: () => Promise.resolve(),
-      load: persistence.load === undefined
-        ? (id: ReturnType<typeof SessionId>) => Promise.reject(new Error(`session "${id}" not found`))
-        : (id: ReturnType<typeof SessionId>) => persistence.load!(id),
-      inspect: persistence.load === undefined
-        ? (id: ReturnType<typeof SessionId>) => Promise.reject(new Error(`session "${id}" not found`))
-        : (id: ReturnType<typeof SessionId>) => persistence.load!(id),
+      identity: Symbol('test persistence'),
+      list: async () => (await persistence.list()).map(snapshot),
+      stat: async (id: SessionId) => {
+        const header = (await persistence.list()).find(item => item.id === id)
+        return header && snapshot(header)
+      },
+      open: async (id: SessionId) => {
+        const stored = await load(id)
+        return {
+          header: stored.meta, inheritedEventCount: 0, revision: 'fixture',
+          read: async () => ({ events: stored.events, eventState: 'snapshot' }),
+          close: async () => {},
+        }
+      },
+      load,
     } as never)
   }
   if (options.mountSessionQuery !== false && ctx.get('sessionQuery') === undefined) {
     await ctx.plugin(TestSessionQueryService)
   }
   const sessionId = SessionId('main-session')
-  const session = ctx.sessions.create(
+  const session = createSession(ctx,
     sessionId,
     options.cwd === null ? undefined : { meta: { cwd: options.cwd ?? '/workspace' } },
   )
@@ -285,9 +303,11 @@ export async function createTuiTestHarness<TerminalType extends Terminal, Exit e
       ;(target === 'next-step' ? inboxSteps : inboxTurns).push(...messages)
     },
   }
+  const agentOptions = options.agentOptions ?? { provider: 'deepseek-official', model: 'deepseek-v4-flash' }
   const agent: FakeAgent = {
     id: sessionId,
-    options: options.agentOptions ?? { provider: 'deepseek-official', model: 'deepseek-v4-flash' },
+    options: agentOptions,
+    model: testModel(session, agentOptions),
     session,
     inbox: fakeInbox as never,
     status: options.status ?? 'idle',
@@ -337,7 +357,7 @@ export async function createTuiTestHarness<TerminalType extends Terminal, Exit e
       return Promise.resolve()
     },
   }
-  ctx.agents.register(agent)
+  await ctx.agents.register(agent)
   const controller = createTuiChat(ctx, Object.assign({
     ...options.omitWelcome === true ? {} : { welcome: 'Coding agent ready.' },
     sessionId,
@@ -380,7 +400,9 @@ export function appendAssistant(
   usage?: { inputTokens: number; outputTokens: number; cacheReadTokens?: number; cacheWriteTokens?: number },
   position: { turn: number; step: number } = { turn: 1, step: 1 },
 ): void {
-  session.append('assistant/message', {
+  const current = attempts.get(session)
+  const event = session.append('assistant/message', {
+    stream: [...(current?.stream.snapshot() ?? [])],
     ...position,
     message: createMessage({
       role: 'assistant',
@@ -389,4 +411,43 @@ export function appendAssistant(
     }),
     ...usage === undefined ? {} : { usage },
   }, { surfaceOp: 'append' })
+  if (current !== undefined) {
+    agentEvents(current.agent.ctx, current.agent).emit('agent/assistant-stream', {
+      frame: { type: 'end', attemptId: current.id, revision: ++current.revision, index: current.index,
+        outcome: { kind: 'committed', eventType: 'assistant/message', seq: event.seq } },
+    })
+    attempts.delete(session)
+  }
+}
+
+interface TestAttempt {
+  turn: number
+  step: number
+  agent: Agent
+  id: LlmAttemptId
+  index: number
+  revision: number
+  stream: AssistantStreamAccumulator
+}
+const attempts = new WeakMap<Session, TestAttempt>()
+
+/** Feed the real scoped frame event, never synthetic chunk events in session storage. */
+export function emitChunk(agent: Agent, { turn, step, chunk }: { turn: number; step: number; chunk: StreamChunk }): void {
+  const events = agentEvents(agent.ctx, agent)
+  let current = attempts.get(agent.session)
+  if (!current || current.turn !== turn || current.step !== step) {
+    const id = LlmAttemptId([agent.id, turn, step].join(':'))
+    current = { turn, step, agent, id, revision: 1, index: 0, stream: new AssistantStreamAccumulator() }
+    attempts.set(agent.session, current)
+    events.emit('agent/assistant-stream', { frame: { type: 'start', attemptId: id, revision: 1, turn, step } })
+  }
+  const time = Date.now()
+  current.stream.push({ chunk, time })
+  events.emit('agent/assistant-stream', {
+    frame: { type: 'chunk', attemptId: current.id, revision: ++current.revision, index: current.index++, chunk, time },
+  })
+}
+
+export function logAttempt(session: Session, { turn, step, chunk }: { turn: number; step: number; chunk: StreamChunk }): void {
+  session.append('assistant/attempt', { turn, step, stream: [{ type: 'chunk', time: Date.now(), chunk }] })
 }

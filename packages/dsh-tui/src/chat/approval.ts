@@ -12,8 +12,9 @@
  * @module @deepseek-ai/dsh-tui/chat/approval
  */
 
+import type {} from '@deepseek-ai/dsh-subagent'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { createUserMessage, type CallId } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, type ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { ApprovalOutcome, ApprovalRequest } from '@deepseek-ai/dsh-user-approval'
 import type { TuiOverlaySession } from '../extension/types.ts'
 import { ApprovalDialog, type ApprovalChoice } from '../components/dialogs.ts'
@@ -26,7 +27,7 @@ export interface ApprovalAnswererDeps extends ChatChannelDeps, ChannelNotice {
   /** Current row budget after reserving the editor. */
   questionMaxHeight(): number
   /** The pending tool call's one-line label, when its card is on screen. */
-  pendingCallLabel(callId: CallId | undefined): string | undefined
+  pendingCallLabel(callId: ToolCallId | undefined): string | undefined
 }
 
 /** Tool-approval controller for one chat channel. */
@@ -140,21 +141,9 @@ export function createApprovalAnswerer(deps: ApprovalAnswererDeps): ApprovalAnsw
   /** Whether one live agent is this root or a runtime descendant of it. */
   const belongsToRoot = (candidate: Agent): boolean => {
     if (candidate === agent) return true
-    const live = ctx.agents.list()
-    const seen = new Set<Agent>([agent])
-    const pending = [agent]
-    while (pending.length > 0) {
-      const parent = pending.shift()
-      /* v8 ignore next -- pending only receives concrete agents. */
-      if (parent === undefined) break
-      for (const child of live) {
-        if (seen.has(child) || !ctx.agents.isOwnedBy(child.id, parent)) continue
-        if (child === candidate) return true
-        seen.add(child)
-        pending.push(child)
-      }
-    }
-    return false
+    // Never route a detached or unrelated agent's request to this session.
+    return ctx.agents.get(candidate.id) === candidate
+      && ctx.get('subagents')?.rootOf(candidate) === agent
   }
 
   const removeListener = ctx.on('approval/request', (request: ApprovalRequest, next) => {

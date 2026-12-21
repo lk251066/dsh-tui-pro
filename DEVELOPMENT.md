@@ -4,45 +4,17 @@ This guide covers local development and release verification for `@lk251066/dsh-
 
 ## Current status
 
-The published `1.0.2` commit passes the source, packed-artifact, public-host, and real-PTY checks. Unreleased working-tree changes must repeat the relevant checks before they are submitted or published; see [REPAIR_PLAN.md](REPAIR_PLAN.md).
-
-## Prerequisites
-
-- Node.js `^22.19.0 || >=24.0.0`
-- pnpm `^11.7.0`
-- A DeepSeek Harness checkout for profile and terminal integration tests
+The 2.0.0-rc.1 source preview targets DSH 0.3.0-rc.4. Use Node.js `^24.22.3 || >=26.13.1` and pnpm 11.7.0. The host is installed independently from the workspace. See the [quick start](README.md#quick-start) for both the current preview and the legacy profile.
 
 ## Setup
 
 ```bash
 git clone https://github.com/lk251066/dsh-tui-pro.git
 cd dsh-tui-pro
-pnpm install
+pnpm install --frozen-lockfile
 ```
 
-Development dependencies under `@deepseek-ai/dsh-*` resolve from the public npm rc.8 package line recorded in `pnpm-lock.yaml`. Local tarball directories are not part of the build or release process.
-
-## Local development
-
-The adjacent DeepSeek Harness checkout may include this package as an external workspace member:
-
-```yaml
-packages:
-  - packages/*/*
-  - ../dsh-tui-pro/packages/*
-```
-
-The harness package that launches the profile must also declare `@lk251066/dsh-tui` as a `workspace:*` dependency. Run `pnpm install` in the harness after changing workspace membership, then build the plugin before launching the profile.
-
-```bash
-cd ../dsh-tui-pro
-pnpm --filter @lk251066/dsh-tui run build
-
-cd ../deepseekharness
-pnpm dsh --profile tui
-```
-
-Workspace linking is only a development path. It can hide missing package files and runtime dependencies, so it is not release evidence.
+The base profile now supplies the agent loop, model defaults, storage and projection cache. The plugin launches one project session using this factory. Live assistant frames belong to a single open attempt. Rebuilds must replay committed messages once, preserving any still-open attempt for the selected slot.
 
 ## Repository checks
 
@@ -71,7 +43,7 @@ Inspect the generated archive before installation. It must contain `lib/index.js
 Use a new dsh home and a new profile for the install test:
 
 ```bash
-dsh plugin --profile tui-smoke add ./lk251066-dsh-tui-<version>.tgz
+dsh plugin --profile tui-smoke add ./packages/lk251066-dsh-tui-<version>.tgz
 dsh --profile tui-smoke --dump-config
 dsh --profile tui-smoke
 ```
@@ -90,7 +62,7 @@ Publish only after every acceptance item in [REPAIR_PLAN.md](REPAIR_PLAN.md) is 
 6. Create the GitHub tag and Release from the exact published commit. Attach the generated tarball and checksum when GitHub assets are used.
 7. Submit the plugin registry entry only after the public installation command succeeds.
 
-The repository provides `.github/workflows/ci.yml` for Linux and Windows pull-request checks. Both platforms run the public-host smoke against `@deepseek-ai/dsh@0.1.0-rc.8`; Linux also runs the real PTY flow. `.github/workflows/release.yml` repeats both checks, publishes with npm provenance, verifies the registry version, and attaches the package tarball and SHA-256 file to the GitHub Release.
+The repository provides `.github/workflows/ci.yml` for Linux and Windows pull-request checks. Both platforms run the public-host smoke against `@deepseek-ai/dsh@0.3.0-rc.4`; Linux also runs the real PTY flow and the offline session round trip. `.github/workflows/release.yml` repeats both checks, publishes with npm provenance, verifies the registry version, and attaches the package tarball and SHA-256 file to the GitHub Release.
 
 Never move or reuse the existing `v1.0.0` tag for a different commit. Choose a new version for the first verified release.
 

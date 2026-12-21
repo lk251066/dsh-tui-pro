@@ -24,13 +24,12 @@ import {
   type SlashCommand,
   type TerminalColorScheme,
 } from '@earendil-works/pi-tui'
-import { Service, type Context, type Fiber, type FiberState } from '@deepseek-ai/cordis'
+import { Service, Context, type Fiber, type FiberState } from '@deepseek-ai/cordis'
 import {
   assembleContextFor,
   installModelSelection,
   type Agent,
   type AgentHandle,
-  type ModelSelectionRef,
   type AgentStatus,
 } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-agent-loop'
@@ -116,7 +115,6 @@ import {
   formatDiagnosticCount,
   formatDiagnosticNumber,
   formatDiagnosticTime,
-  initialTarget,
   PromptContextComponent,
   RenameDialog,
   SessionSwitchDialog,
@@ -157,6 +155,7 @@ import {
 import {
   createModelController,
   type ModelController,
+  type ModelSelectionRef,
 } from './chat/model-command.ts'
 import { createApprovalAnswerer, type ApprovalAnswerer } from './chat/approval.ts'
 import { createGoalBar, type GoalBarController } from './chat/goal-bar.ts'
@@ -180,7 +179,7 @@ import {
   writeExport,
   type InsightsDeps,
 } from './chat/insights.ts'
-import { foldPlanMode } from '@deepseek-ai/dsh-plan-mode'
+import type {} from '@deepseek-ai/dsh-plan-mode'
 import { createResumeController } from './chat/resume.ts'
 import { createRewindController } from './chat/rewind.ts'
 import type { TuiResumeHost, TuiRuntime } from './runtime.ts'
@@ -487,13 +486,17 @@ function createTuiChatInternal(
   const commandControllers = new Set<AbortController>()
   const referenceControllers = new Set<AbortController>()
   let tuiServiceFiber: Fiber | undefined
-  const initialTargetRef: ModelSelectionRef = { current: initialTarget(agent), assembled: undefined }
+  const targetFor = (owner: Agent): ModelSelectionRef => ({
+    get current() { return owner.model.current() },
+    set current(value) {
+      if (value !== undefined) owner.model.select(value)
+    },
+  })
+  const initialTargetRef = targetFor(agent)
   let activeTargetRef = initialTargetRef
   const target: ModelSelectionRef = {
     get current() { return activeTargetRef.current },
     set current(value) { activeTargetRef.current = value },
-    get assembled() { return activeTargetRef.assembled },
-    set assembled(value) { activeTargetRef.assembled = value },
   }
   // `updatePromptValues` (defined below) closes over the model controller, but
   // the controller needs `appendNotice`/`overlayManager`, defined after that
@@ -514,7 +517,7 @@ function createTuiChatInternal(
   const isDisposed = (): boolean =>
     disposed || construction.failed || ctx.fiber.state >= FIBER_FAILED
 
-  let sessionTitle = foldSessionTitle(agent.session.events)?.title
+  let sessionTitle = foldSessionTitle(agent.session.snapshotEvents())?.title
   let terminalTitleController: TerminalTitleController | undefined
   const firstSessionCwd = activeSessionCwd()
   let formattedCwd = displayText(runtime.formatCwd?.(firstSessionCwd) ?? formatCwd(firstSessionCwd))
@@ -527,7 +530,7 @@ function createTuiChatInternal(
    */
   const sessionPristine = (): boolean =>
     sessionTitle === undefined
-    && agent.session.events.every(event => event.type === 'turn/start' || event.type === 'step/start')
+    && agent.session.snapshotEvents().every(event => event.type === 'turn/start' || event.type === 'step/start')
   // The codex-style welcome box's suggested commands, drawn from the commands
   // this bundle actually owns (see the command registrations below).
   const welcomeSuggestions: readonly WelcomeSuggestion[] = [
@@ -633,9 +636,10 @@ function createTuiChatInternal(
         : '')
     }
     const statusGlyph = runningPhaseGlyph(
-      agent.session.events,
+      agent.session.snapshotEvents(),
       channel.isRunning(),
       channel.isCompacting(),
+      channel.livePhase(),
     )
     channel.noteRenderedStatusGlyph(statusGlyph)
     const envelope = channel.statusGlyphEnvelope(statusGlyph, renderTime)
@@ -690,7 +694,7 @@ function createTuiChatInternal(
     // Shift+Tab's preset ring and the plan-mode chip; absent services render nothing.
     const preset = permissionController.chip()
     permissionValue.set(preset === undefined || preset === 'custom' ? undefined : palette.dim(` [${preset}]`))
-    const planActive = foldPlanMode(agent.session.events)
+    const planActive = ctx.get('planMode')?.get(agent).active === true
     planValue.set(planActive
       ? palette.bold(palette.plan('  ⎇ plan'))
       : undefined)
@@ -1062,7 +1066,7 @@ function createTuiChatInternal(
     })
     const slotTarget = slotAgent === initialAgent
       ? initialTargetRef
-      : { current: initialTarget(slotAgent), assembled: undefined }
+      : targetFor(slotAgent)
     syncMemoryScope(slotAgent)
     return {
       sessionId: slotAgent.session.id,
@@ -1090,7 +1094,7 @@ function createTuiChatInternal(
         },
         pendingCallLabel: callId => slotChannel.toolCardLabel(callId),
       }),
-      disposeTargetListeners: installModelSelection(slotAgent.ctx, slotTarget),
+      disposeTargetListeners: installModelSelection(slotAgent.ctx),
       // The @-file reference section registers on the agent's own scope (the
       // per-agent override the systemPrompt registry names in its collision
       // error). Agents sharing one context (embedders, fakes) share the first
@@ -1132,6 +1136,7 @@ function createTuiChatInternal(
     // releasing the rest of its scoped resources so no interval survives the
     // slot's lifetime.
     slot.channel.clearStatus()
+    slot.channel.disposeStream()
     slot.approvals.drain()
     slot.approvals.unregister()
     slot.goalBar.dispose()
@@ -1181,7 +1186,7 @@ function createTuiChatInternal(
       fileSearch = new WorkspaceFileSearch(nextCwd, fileSearchConfig)
       formattedCwd = displayText(runtime.formatCwd?.(nextSessionCwd) ?? formatCwd(nextSessionCwd))
       refreshBranch(nextSessionCwd)
-      sessionTitle = foldSessionTitle(next.agent.session.events)?.title
+      sessionTitle = foldSessionTitle(next.agent.session.snapshotEvents())?.title
       modelController.activateSelection()
       header.invalidate()
       updateTerminalTitle()
@@ -1291,6 +1296,7 @@ function createTuiChatInternal(
       if (disposed) return
       const handle = await ctx.agents.create({
         sessionId: freshId,
+        agentOptions: initialAgent.options,
         seed: [],
         meta: { cwd: projectCwd },
       })
@@ -1482,7 +1488,7 @@ function createTuiChatInternal(
   /** Status-priority placeholder text for the empty editor (dim; the hint editor paints it). */
   const editorHintFor = (status: AgentStatus): string => {
     if (status === 'running') return palette.dim(displayInlineText(resolved.theme.inputPlaceholder))
-    if (foldPlanMode(agent.session.events)) {
+    if (ctx.get('planMode')?.get(agent).active === true) {
       return palette.dim('plan mode — present a plan; the review runs before any edit')
     }
     // Queued messages are more actionable than examples: ↑ pops the newest
@@ -1538,7 +1544,7 @@ function createTuiChatInternal(
    * to the glyph's pulse.
    */
   const editorBorderColor = (): ((text: string) => string) => {
-    if (foldPlanMode(agent.session.events)) return text => palette.plan(text)
+    if (ctx.get('planMode')?.get(agent).active === true) return text => palette.plan(text)
     if (dangerPresetActive()) return text => palette.warning(text)
     return text => palette.dim(text)
   }
@@ -1629,7 +1635,7 @@ function createTuiChatInternal(
       // Tool consumers resolve relative paths from the resumed agent's
       // immutable session cwd, so cross-workspace sessions can resume in this
       // process even on hosts that cannot replace themselves in place.
-      const handle = await ctx.agents.resume({ resumeSessionId: sessionId }).catch((error: unknown) => {
+      const handle = await ctx.agents.resume({ resumeSessionId: sessionId, agentOptions: initialAgent.options }).catch((error: unknown) => {
         if (resolve(cwd) !== resolve(initialCwd)) return undefined
         throw error
       })
@@ -2188,12 +2194,16 @@ function createTuiChatInternal(
   }
 
   const showStatus = async (signal: AbortSignal): Promise<void> => {
-    const assembly = await ctx.systemPrompt.assemble(assembleContextFor(agent, signal))
+    const modelSelection = agent.model.current()
+    const assembly = await ctx.systemPrompt.assemble({
+      ...assembleContextFor(agent, signal),
+      ...modelSelection === undefined ? {} : { modelSelection },
+    })
     /* v8 ignore next -- disposal during the awaited assembly is covered by command-owner teardown tests. */
     if (disposed) return
     /* v8 ignore next -- SystemPrompt always emits at least its required base section. */
     const systemPrompt = displayText(renderPrompt(assembly)) || '(empty)'
-    const events = agent.session.events
+    const events = agent.session.snapshotEvents()
     const latestActivity = events.at(-1)?.time ?? agent.session.header.createdAt
     const pressure = contextPressure()
     const usedContext = Math.max(0, Math.round(
@@ -2779,12 +2789,19 @@ function createTuiChatInternal(
     const controller = new AbortController()
     const targetAgent = agent
     const targetChannel = channel
+    const route = targetAgent.model.current()
+    if (route === undefined) {
+      restoreSubmittedInput()
+      appendNotice('Choose a model before referencing another session.', 'error')
+      return
+    }
     referenceControllers.add(controller)
     editor.disableSubmit = true
     void sessionReferences.prepare(
       targetAgent,
       [{ type: 'text', text: parsed.text }],
       parsed.references,
+      route,
       controller.signal,
     ).then((prepared: { content: ContentBlock[]; additionalContext?: UserMessage }) => {
       if (disposed) return
@@ -3106,7 +3123,7 @@ function createTuiChatInternal(
   rebuildTranscript(true)
   goalBar.refresh()
   refreshQueueDock()
-  const restoredGoal = foldGoal(agent.session.events).goal
+  const restoredGoal = foldGoal(agent.session.snapshotEvents()).goal
   /* v8 ignore next -- goal replay coverage lives with the goal seam; the TUI only formats its startup notice. */
   if (restoredGoal !== undefined && restoredGoal.phase !== 'complete') {
     appendNotice(
@@ -3208,14 +3225,14 @@ function createTuiChatInternal(
 export function mountTui(ctx: Context, config: Config, runtime: TuiRuntime): void {
   const sessionId = SessionId(config.sessionId ?? 'main')
   const matchesConfiguredIdentity = (agent: Agent): boolean =>
-    agent.id === sessionId && ctx.agents.roots().includes(agent)
+    agent.id === sessionId && (ctx.get('subagents')?.rootOf(agent) ?? agent) === agent
   let settled = false
 
   const stopWaiting = (): void => {
     disposeCreated()
     disposeFailure()
   }
-  const start = (payload: { agent: Agent }): void => {
+  const start = (payload: { agent: Agent }): undefined => {
     if (settled || !matchesConfiguredIdentity(payload.agent)) return
     settled = true
     stopWaiting()
@@ -3233,8 +3250,8 @@ export function mountTui(ctx: Context, config: Config, runtime: TuiRuntime): voi
   }
 
   const disposeCreated = ctx.on('agent/created', start)
-  const disposeFailure = ctx.on('agent-loop/config-start-failed', fail)
-  const existing = ctx.agents.roots().find(agent => agent.id === sessionId)
+  const disposeFailure = ctx.on('tui/start-failed', fail)
+  const existing = ctx.agents.get(sessionId)
   if (existing !== undefined) start({ agent: existing })
 }
 
@@ -3258,7 +3275,7 @@ export function disposeRootAndExit(
     exit(code)
   }
   const timeout = setTimeout(exitOnce, ROOT_DISPOSE_TIMEOUT_MS)
-  void ctx.root.fiber.dispose().then(
+  void ctx[Context.root].fiber.dispose().then(
     () => { clearTimeout(timeout); exitOnce() },
     () => { clearTimeout(timeout); exitOnce() },
   )
@@ -3269,7 +3286,11 @@ export function disposeRootAndExit(
    and apps/cli PTY smokes cover the real entry */
 export function apply(ctx: Context, config: Config): void {
   if (!process.stdin.isTTY || !process.stdout.isTTY) {
-    throw new Error('ui-tui: both stdin and stdout must be TTYs; use the one-shot @deepseek-ai/dsh-cli-demo app for pipes')
+    // The 0.3 launcher only warns when an entry throws, leaving the host
+    // running. This standalone profile owns the terminal and must exit.
+    process.stderr.write('ui-tui: both stdin and stdout must be TTYs. Use an interactive terminal.\n')
+    setImmediate(() => { disposeRootAndExit(ctx, 1) })
+    return
   }
   // Truecolor is a terminal capability, so detect it here at the process
   // boundary: COLORTERM is the standard signal, but Windows Terminal only

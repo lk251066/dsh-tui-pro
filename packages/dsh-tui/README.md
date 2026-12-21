@@ -8,18 +8,27 @@ A multi-session terminal workbench plugin and profile bundle for [DeepSeek Harne
 
 ## Install
 
-**Compatibility** · Use plugin 1.8.3 with host 0.1.0-rc.8. Host 0.3.0-rc.4 rejects it. Even a fresh rc.8 install can pull incompatible Cordis dependencies. The following setup locks the host dependencies and uses a separate profile.
+**Source preview 2.0.0-rc.1** targets `@deepseek-ai/dsh@0.3.0-rc.4`. The npm badge tracks the published package. To try this preview, build the local archive from a [repository checkout](https://github.com/lk251066/dsh-tui-pro) using Node.js `^24.22.3 || >=26.13.1` and pnpm 11.7.0. Run these commands at the repository root.
 
-Use Node.js 24, pnpm 11 and a `DEEPSEEK_API_KEY` set outside the repo. From a checkout of [dsh-tui-pro](https://github.com/lk251066/dsh-tui-pro), run once:
+Set `DSH_HOME` to a separate directory before installing and launching. Profiles share session storage within a home. Keep a backup of your old home and avoid opening it with the new host until you have tested migration on a copy. Set `DEEPSEEK_API_KEY` outside the checkout for real conversations.
+
+```bash
+pnpm install --frozen-lockfile
+pnpm run pack:artifact
+pnpm --dir compat/dsh-0.3-rc4 install --frozen-lockfile --ignore-scripts
+node compat/dsh-0.3-rc4/node_modules/@deepseek-ai/dsh/lib/bin.js plugin --profile tui-203 add ./packages/lk251066-dsh-tui-2.0.0-rc.1.tgz
+node compat/dsh-0.3-rc4/node_modules/@deepseek-ai/dsh/lib/bin.js --profile tui-203
+```
+
+For another project, launch from that directory with the absolute path to `bin.js` and the same `DSH_HOME`. The host supplies the saved model selection and owns session storage. Use an interactive terminal.
+
+### Legacy setup
+
+Keep the pinned 0.1.0-rc.8 environment for plugin 1.8.3. Use its own `DSH_HOME`. The two plugin lines require different host versions.
 
 ```bash
 pnpm --dir compat/rc8 install --frozen-lockfile --ignore-scripts
 node compat/rc8/node_modules/@deepseek-ai/dsh/lib/bin.js plugin --profile tui-183 add @lk251066/dsh-tui@1.8.3
-```
-
-Launch from the checkout as shown below. From another project directory, use the absolute path to this bin.js.
-
-```bash
 node compat/rc8/node_modules/@deepseek-ai/dsh/lib/bin.js --profile tui-183
 ```
 
@@ -68,7 +77,7 @@ The TUI owns `/help`, `/model`, `/effort`, `/clear`, `/details`, `/theme`, `/ren
 
 `assistantCwd` defaults to `$DSH_HOME/assistant`, or `~/.dsh/assistant` when `DSH_HOME` is unset. It is recorded when the fixed Assistant is created; a persisted Assistant resumes with its recorded directory. `sidebarWidth` accepts values of 24 or greater. The sidebar hides below 65 inner columns, and a height of at least 24 rows is recommended.
 
-The package also exports `@lk251066/dsh-tui/prompt`, `@lk251066/dsh-tui/invariant`, `@lk251066/dsh-tui/memory`, and `@lk251066/dsh-tui/workspace-agent-loop` for the bundled composition. Treat `cordis.patch.yml` as the supported entry path.
+The package also exports `@lk251066/dsh-tui/prompt`, `@lk251066/dsh-tui/memory`, and `@lk251066/dsh-tui/workspace-agent-loop` for the bundled composition. Treat `cordis.patch.yml` as the supported entry path.
 
 ## Development and support
 

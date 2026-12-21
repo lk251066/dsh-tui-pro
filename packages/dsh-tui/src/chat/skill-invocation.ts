@@ -4,7 +4,7 @@
  * @module @deepseek-ai/dsh-tui/chat/skill-invocation
  */
 
-import { assertNever } from '@deepseek-ai/dsh-llm'
+import { assertNever } from '@deepseek-ai/dsh-util-values'
 import type { SkillDefinition, SkillResourceBase } from '@deepseek-ai/dsh-skill'
 
 /** Parsed `/skill <name> [instructions]` arguments; `name` is empty when no argument was typed. */

@@ -23,9 +23,6 @@ export function contentText(content: readonly ContentBlock[]): string {
       case 'tool-call':
         parts.push(`${block.name}(${block.arguments})`)
         break
-      case 'tool-result':
-        parts.push(contentText(block.content))
-        break
       default: {
         const rawType = (block as { type?: unknown }).type
         parts.push(`[${typeof rawType === 'string' ? rawType : 'content'}]`)

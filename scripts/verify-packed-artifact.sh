@@ -16,7 +16,7 @@ tar -tf "$archive" > "$packed_files"
 grep -Fx 'package/cordis.patch.yml' "$packed_files"
 grep -Fx 'package/lib/index.js' "$packed_files"
 grep -Fx 'package/lib/index.d.ts' "$packed_files"
-grep -Fx 'package/lib/invariant.js' "$packed_files"
+! grep -Fx 'package/lib/invariant.js' "$packed_files"
 grep -Fx 'package/lib/prompt.js' "$packed_files"
 grep -Fx 'package/lib/chat/memory.js' "$packed_files"
 grep -Fx 'package/lib/chat/memory.d.ts' "$packed_files"
@@ -56,13 +56,9 @@ for dependency in '@earendil-works/pi-tui' 'get-east-asian-width' 'marked'; do
 done
 
 bundle_dependencies=(
-  '@deepseek-ai/dsh-session-projection-cache'
   '@deepseek-ai/dsh-session-reference'
   '@deepseek-ai/dsh-session-stats'
   '@deepseek-ai/dsh-workspace'
-  '@deepseek-ai/dsh-storage'
-  '@deepseek-ai/dsh-storage-domain'
-  '@deepseek-ai/dsh-storage-json'
   '@deepseek-ai/dsh-tool-ask-user'
 )
 
@@ -78,3 +74,9 @@ node -e "const manifest=require(process.argv[1]); if (manifest.dependencies?.['@
 node -e "const manifest=require(process.argv[1]); if (manifest.dependencies?.zod === undefined) process.exit(1)" "$manifest"
 
 ! grep -F "name: '@deepseek-ai/dsh-memory'" "$patch"
+
+# The base profile supplies these services once, even after plugin updates.
+if grep -Eq "^- id: agent-loop|^ +(- )?id: (storage|storage-json|storage-domain|session-projection-cache)$" "$patch"; then
+  echo "Unexpected base profile override" >&2
+  exit 1
+fi

@@ -7,7 +7,8 @@ import {
   createUserMessage,
   type UserMessage,
 } from '@deepseek-ai/dsh-llm'
-import { SessionId, type SessionEvent, type SessionHeader } from '@deepseek-ai/dsh-session'
+import { prepareSession, testModel } from '../packages/dsh-tui/tests/session-fixture.ts'
+import { SESSION_FORMAT_VERSION, SessionId, type SessionEvent, type SessionHeader } from '@deepseek-ai/dsh-session'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type { Terminal as PiTerminal } from '@earendil-works/pi-tui'
 import xtermHeadless, { type IBufferCell } from '@xterm/headless'
@@ -181,7 +182,8 @@ async function settle(terminal: CaptureTerminal): Promise<void> {
 
 const secondaryId = SessionId('docs-refresh')
 const secondaryHeader: SessionHeader = {
-  version: 0,
+  version: SESSION_FORMAT_VERSION,
+  isSeeded: false,
   id: secondaryId,
   createdAt: 1_700_000_000_000,
   cwd: '/workspace/dsh-tui-demo',
@@ -205,6 +207,7 @@ const secondaryEvents: SessionEvent[] = [
     data: {
       turn: 1,
       step: 1,
+      stream: [],
       message: createMessage({
         role: 'assistant',
         content: [{ type: 'text', text: 'The first screen now leads with the multi-session workbench, then gives one install command and one launch command.' }],
@@ -245,19 +248,18 @@ const harness = await createTuiTestHarness(capture, () => {}, {
         throw new Error('the README demonstration does not create sessions')
       },
       async resume(_ownerCtx, options) {
-        const persistence = ctx.get('sessionPersistence')
-        if (persistence === undefined) throw new Error('session persistence is not mounted')
-        const prepared = await persistence.load(options.resumeSessionId)
-        const resumedSession = ctx.sessions.prepare(options.resumeSessionId, {
-          seed: prepared.events,
-          meta: prepared.meta,
-        })
+        if (options.resumeSessionId !== secondaryId) throw new Error('unexpected demo session')
+        const resumedSession = prepareSession(ctx, secondaryId, {
+          seed: secondaryEvents,
+          meta: secondaryHeader,
+        }, 'restore')
         const disposeSession = ctx.sessions.enter(resumedSession)
         ctx.sessions.announce(resumedSession)
         const resumedAgent = {
           id: options.resumeSessionId,
           options: { provider: 'deepseek-official', model: 'deepseek-v4-flash' },
           session: resumedSession,
+          model: testModel(resumedSession, { provider: 'deepseek-official', model: 'deepseek-v4-flash' }),
           status: 'idle',
           ctx,
           followup(_message: UserMessage) {},
@@ -269,7 +271,7 @@ const harness = await createTuiTestHarness(capture, () => {}, {
           cancel() {},
           whenIdle: () => Promise.resolve(),
         } as unknown as Agent
-        const disposeAgent = ctx.agents.register(resumedAgent)
+        const disposeAgent = await ctx.agents.register(resumedAgent)
         return {
           agent: resumedAgent,
           async dispose() {

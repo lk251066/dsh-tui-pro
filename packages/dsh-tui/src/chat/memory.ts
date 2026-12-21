@@ -9,7 +9,7 @@ import type { Branded } from '@deepseek-ai/dsh-brand'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { defineDomain, domainTable, type KvTable } from '@deepseek-ai/dsh-storage-domain'
 import { defineTool, type GenericCallView } from '@deepseek-ai/dsh-tools'
-import s from 'schemastery'
+import s from '@deepseek-ai/schemastery'
 import { z } from 'zod'
 
 /** Maximum Unicode code points accepted in one memory. */

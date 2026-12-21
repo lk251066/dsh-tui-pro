@@ -6,6 +6,14 @@ The `v1.0.0` tag is not an installable public release: no npm package was publis
 
 ## [Unreleased]
 
+### 2.0.0-rc.1 source preview
+
+- Target DSH 0.3.0-rc.4 with its agent factory, saved model defaults, session projections, per-session model selection, tool results and question events. The legacy 1.8.3 profile remains available under `compat/rc8`.
+- Keep in-progress output across session switches, restore committed messages without duplication, and preserve the inherited event boundary when forking or rewinding.
+- Exit cleanly on a non-interactive launch and export user messages and tool results from the new event format.
+- Cover a local streaming turn, restart, identical exports and fork inheritance through a real Linux PTY. No hosted model is needed.
+- Breaking changes include the Node.js floor, host peer versions and removal of the obsolete `./invariant` export. Start with a separate `DSH_HOME`.
+
 ### Fixed
 
 - Pass the configured provider, model, and token limit when creating or resuming the fixed Assistant, so bundled prompt variables such as `{{model}}` resolve before its first request.

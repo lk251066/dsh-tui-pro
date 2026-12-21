@@ -20,7 +20,6 @@ import {
 } from '@earendil-works/pi-tui'
 import type { Context } from '@deepseek-ai/cordis'
 import {
-  type Agent,
   type ModelSelection,
 } from '@deepseek-ai/dsh-agent'
 import type { LlmModelInfo, LlmModelReasoningInfo, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
@@ -197,23 +196,6 @@ export function compactTargetLabel(target: ModelSelection): string {
 export function targetReasoningLabel(choice: ModelChoice, effort: ReasoningEffortId | undefined): string | undefined {
   if (effort === undefined) return choice.reasoning === undefined ? undefined : 'Default'
   return choice.reasoning?.efforts.find(candidate => candidate.id === effort)?.name ?? effort
-}
-
-/**
- * Derive the agent's initial LLM target from its logged request header or options.
- * @param agent - The driven agent.
- * @returns The initial target, or `undefined` when unset.
- */
-export function initialTarget(agent: Agent): ModelSelection | undefined {
-  const logged = agent.session.requestHeader()?.config
-  if (logged !== undefined) {
-    if (logged.reasoningEffort === undefined) {
-      return { provider: logged.provider, model: logged.model }
-    }
-    return { provider: logged.provider, model: logged.model, reasoningEffort: logged.reasoningEffort }
-  }
-  if (agent.options.provider === undefined || agent.options.model === undefined) return undefined
-  return { provider: agent.options.provider, model: agent.options.model }
 }
 
 /**

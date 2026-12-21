@@ -12,9 +12,9 @@ import type { ChannelNotice, ChatChannelDeps } from './channel.ts'
 /** The permission-presets service surface the TUI reads (optional at runtime). */
 export interface PermissionPresetsService {
   readonly names: readonly string[]
-  current(events: readonly unknown[]): string
+  current(session: Agent['session']): string
   resolve(name: string): { sandbox: string; approval?: string; description?: string }
-  set(session: unknown, name: string): unknown
+  set(session: Agent['session'], name: string): unknown
 }
 
 /**
@@ -84,7 +84,7 @@ export function createPermissionController(deps: PermissionDeps): PermissionCont
       try {
         const names = service.names
         if (names.length === 0) return
-        const index = names.indexOf(service.current(agent().session.events))
+        const index = names.indexOf(service.current(agent().session))
         // `custom` (index -1) restarts the ring from the most restrictive entry.
         const next = names[(index + 1 + names.length) % names.length] ?? names[0]
         if (next === undefined) return
@@ -105,7 +105,7 @@ export function createPermissionController(deps: PermissionDeps): PermissionCont
       const service = presets()
       if (service === undefined) return undefined
       try {
-        return service.current(agent().session.events)
+        return service.current(agent().session)
       } catch {
         // The cycle path reports service failures. Rendering must stay pure and
         // available even when an optional permission provider is unhealthy.

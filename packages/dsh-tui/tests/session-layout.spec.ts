@@ -12,7 +12,7 @@ function liveSlot(id: string, events: SessionEvent[]): TuiSessionSlot {
   return {
     sessionId: SessionId(id),
     agent: {
-      session: { id: SessionId(id), events, header: { createdAt: 0, cwd: '/workspace' } },
+      session: { id: SessionId(id), snapshotEvents: () => events, header: { createdAt: 0, cwd: '/workspace' } },
       status: 'idle',
     } as unknown as Agent,
   } as unknown as TuiSessionSlot

@@ -58,6 +58,9 @@ jobs:
       - name: Verify interactive TUI through a real PTY
         run: bash scripts/verify-interactive-pty.sh
 
+      - name: Verify offline session recovery and branching
+        run: bash scripts/verify-session-roundtrip.sh
+
       - name: Publish package
         working-directory: packages/dsh-tui
         run: npm publish --access public --provenance

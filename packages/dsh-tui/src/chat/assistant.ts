@@ -94,7 +94,7 @@ export function createAssistantController(deps: AssistantControllerDeps): { open
     if (persistence === undefined) return undefined
     try {
       const headers = await persistence.list()
-      const header = headers.find(candidate => candidate.id === ASSISTANT_SESSION_ID)
+      const header = headers.find(candidate => candidate.header.id === ASSISTANT_SESSION_ID)?.header
       return header === undefined ? undefined : { cwd: header.cwd }
     } catch {
       // An unreadable store falls back to the create path; a stale artifact

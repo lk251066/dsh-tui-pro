@@ -42,7 +42,7 @@ export function createWorkspaceSessions(ctx: Context): WorkspaceSessions {
     if (live?.header.cwd !== undefined) return live.header.cwd
     const persistence = ctx.get('sessionPersistence')
     if (persistence === undefined) throw new Error('session persistence is not mounted')
-    const header = (await persistence.list()).find(candidate => candidate.id === sessionId)
+    const header = (await persistence.list()).find(candidate => candidate.header.id === sessionId)?.header
     if (header === undefined) throw new Error(`session "${sessionId}" is not available`)
     if (header.cwd === undefined) throw new Error(`session "${sessionId}" has no project directory`)
     return header.cwd

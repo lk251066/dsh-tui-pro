@@ -1,3 +1,4 @@
+import { SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session'
 import { describe, expect, it, vi } from 'vitest'
 import type { Terminal } from '@earendil-works/pi-tui'
 import { SessionId } from '@deepseek-ai/dsh-session'
@@ -26,7 +27,7 @@ describe('workspace sessions', () => {
   it('adds and removes membership without deleting the session or its persisted header', async () => {
     const historicalId = SessionId('historical-session')
     const historicalHeader = {
-      version: 0 as const,
+      version: SESSION_FORMAT_VERSION, isSeeded: false,
       id: historicalId,
       createdAt: 2,
       cwd: '/other-workspace',
@@ -43,7 +44,7 @@ describe('workspace sessions', () => {
 
       expect(await sessions.remove(historicalId)).toBe(true)
       expect(sessions.has(historicalId)).toBe(false)
-      expect(await harness.ctx.get('sessionPersistence')!.list()).toEqual([historicalHeader])
+      expect((await harness.ctx.sessionPersistence.list()).map(row => row.header)).toEqual([historicalHeader])
       expect(harness.ctx.sessions.get(SessionId('main-session'))).toBe(harness.session)
     } finally {
       await disposeTuiTestHarness(harness)

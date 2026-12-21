@@ -38,7 +38,7 @@ function formatAge(ageMs: number): string {
 }
 
 function titleOf(agent: Agent, fallback: string): string {
-  const title = [...agent.session.events].reverse().find(event => event.type === 'session/title')
+  const title = [...agent.session.snapshotEvents()].reverse().find(event => event.type === 'session/title')
   return title?.type === 'session/title' ? title.data.title : fallback
 }
 
@@ -98,6 +98,7 @@ export function installAssistantTools(
   adoptOwnedAgent: AdoptOwnedAgent,
   assistantCwd: string,
 ): void {
+  const defaultOptions = () => agentCtx.get('agentDefaultModel')?.currentSelection() ?? {}
   agentCtx.inject(['tools'], (toolCtx) => {
     const ensureLive = async (sessionId: SessionIdType, activate: boolean): Promise<Agent> => {
       if (!workspaceSessions.has(sessionId)) {
@@ -113,7 +114,7 @@ export function installAssistantTools(
         registry.adopt(existing, activate)
         return existing
       }
-      const handle = await agentCtx.agents.resume({ resumeSessionId: sessionId })
+      const handle = await agentCtx.agents.resume({ resumeSessionId: sessionId, agentOptions: defaultOptions() })
       await adoptOwnedAgent(handle, { activate })
       return handle.agent
     }
@@ -163,7 +164,7 @@ export function installAssistantTools(
         const sessions = workspaceSessions.list().map(({ sessionId, workspace }) => {
           const slot = registry.get(sessionId)
           const agent = slot?.agent ?? agentCtx.agents.get(sessionId)
-          const lastActivityAt = agent?.session.events.at(-1)?.time ?? Date.parse(workspace.updatedAt)
+          const lastActivityAt = agent?.session.snapshotEvents().at(-1)?.time ?? Date.parse(workspace.updatedAt)
           return {
             id: String(sessionId),
             title: agent === undefined ? String(sessionId) : titleOf(agent, String(sessionId)),
@@ -177,7 +178,7 @@ export function installAssistantTools(
         if (args.include_self ?? false) {
           const self = agentCtx.agents.get(ASSISTANT_SESSION_ID)
           if (self !== undefined) {
-            const lastActivityAt = self.session.events.at(-1)?.time ?? Date.now()
+            const lastActivityAt = self.session.snapshotEvents().at(-1)?.time ?? Date.now()
             sessions.unshift({
               id: String(ASSISTANT_SESSION_ID),
               title: titleOf(self, 'Assistant'),
@@ -212,7 +213,7 @@ export function installAssistantTools(
         const cwd = resolve(assistantCwd, args.path?.trim() || '.')
         if (!(await stat(cwd)).isDirectory()) throw new Error(`Not a project directory: ${cwd}`)
         const sessionId = SessionId(`session-${randomUUID()}`)
-        const handle = await agentCtx.agents.create({ sessionId, seed: [], meta: { cwd } })
+        const handle = await agentCtx.agents.create({ sessionId, seed: [], meta: { cwd }, agentOptions: defaultOptions() })
         await adoptOwnedAgent(handle, { activate: false })
         return { sessionId: String(sessionId), cwd }
       },

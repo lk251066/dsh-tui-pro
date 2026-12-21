@@ -1,3 +1,6 @@
+import { SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session'
+import { createSession, mountSessions, testModel } from './session-fixture.ts'
+import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { mkdir, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -22,7 +25,7 @@ import { createUserMessage,
 import { GOAL_CHANGE_VERSION, GoalId, type GoalSnapshotChangeMeta } from '@deepseek-ai/dsh-goal'
 import CommandService, { type CommandInvocation } from '@deepseek-ai/dsh-commands'
 import { compactCheckpointSource, CompactionId } from '@deepseek-ai/dsh-compaction'
-import SessionStore, { SessionId, type JsonValue, type SessionEvent, type SessionHeader, type TurnEndReason } from '@deepseek-ai/dsh-session'
+import { SessionId, type SessionEvent, type SessionHeader, type TurnEndReason } from '@deepseek-ai/dsh-session'
 import type { SessionRecord } from '@deepseek-ai/dsh-session-query'
 import SkillService, { type SkillCatalogSnapshot, type SkillDefinition, type SkillProvider, type SkillSummary } from '@deepseek-ai/dsh-skill'
 import type {} from '@deepseek-ai/dsh-session-title'
@@ -48,6 +51,8 @@ import { brandText, createPalette } from '../src/components/theme.ts'
 import { TOOL_SETTLED } from '../src/components/figures.ts'
 import {
   appendAssistant,
+  emitChunk,
+  logAttempt,
   appendUser,
   createTuiTestHarness,
   disposeTuiTestHarness,
@@ -213,9 +218,27 @@ function provideWorkspaceRegistry(ctx: Context): void {
 }
 
 describe('TUI config', () => {
+  it('respects an isolated DSH_HOME for the permanent assistant', () => {
+    const home = resolve('isolated-profile')
+    vi.stubEnv('DSH_HOME', home)
+    try {
+      expect(resolveTuiConfig(undefined).assistantCwd).toBe(join(home, 'assistant'))
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
   it('defaults every direct-call TUI option', () => {
     const assistantCwd = resolve('assistant-home')
-    expect(resolveTuiConfig(undefined)).toEqual({
+    const defaults = (() => {
+      vi.stubEnv('DSH_HOME', undefined)
+      try {
+        return resolveTuiConfig(undefined)
+      } finally {
+        vi.unstubAllEnvs()
+      }
+    })()
+    expect(defaults).toEqual({
       sidebarWidth: 32,
       assistantCwd: join(homedir(), '.dsh', 'assistant'),
       showReasoning: false,
@@ -300,7 +323,7 @@ describe('TUI config', () => {
 })
 describe('goodbye message and /sessions', () => {
   const header = (id: string, createdAt: number, cwd: string): SessionHeader =>
-    ({ version: 0, id: SessionId(id), createdAt, cwd })
+    ({ version: SESSION_FORMAT_VERSION, isSeeded: false, id: SessionId(id), createdAt, cwd })
   const resumeEvents = (
     title: string,
     provider = 'deepseek-official',
@@ -314,7 +337,7 @@ describe('goodbye message and /sessions', () => {
     { type: 'step/start', seq: 2, time: time + 2, data: { turn: 1, step: 1 } },
     { type: 'request/header', seq: 3, time: time + 3, data: { header: { config: { provider, model: 'model-1' } }, reason: 'initial' } },
     { type: 'assistant/message', seq: 4, time: time + 4, data: {
-      turn: 1, step: 1,
+      turn: 1, step: 1, stream: [],
       message: createMessage({
         role: 'assistant',
         content: [{ type: 'text', text: 'done' }],
@@ -553,22 +576,21 @@ describe('goodbye message and /sessions', () => {
           ]),
           readTitleSnapshots: () => Promise.reject(new Error('the ladder must not scan logs')),
         } as never)
-        ctx.provide('sessionProjections', {
-          snapshot: () => ({ asOfSeq: 0, values: { title: 'Live projected' } }),
-        } as never)
-        ctx.provide('sessionProjectionCache', {
-          cachedSnapshot: (meta: SessionHeader) => {
-            if (meta.id === cachedRow.id) return { asOfSeq: 3, values: { title: 'Cached projected' } }
-            if (meta.id === untitled.id) return { asOfSeq: 3, values: { title: null } }
-            if (meta.id === rowless.id) return { asOfSeq: 3, values: {} }
-            return undefined
-          },
-          coldSnapshot: async (id: SessionId) => {
-            coldReads += 1
-            if (id === broken.id) throw new Error('checkpoint restore failed')
-            return { asOfSeq: 5, values: { title: 'Cold projected' } }
-          },
-        } as never)
+        ctx.provide('sessionProjectionCache', {} as never)
+        vi.spyOn(ctx.sessionProjections, 'getProjections').mockImplementation(subject => ({
+          asOfSeq: 0, values: { title: subject.id === current.id ? 'Live projected' : 'Cold projected' },
+        }) as never)
+        vi.spyOn(ctx.sessionProjections, 'getProjectionsFromCache').mockImplementation(meta => {
+          if (meta.id === cachedRow.id) return { asOfSeq: 3, values: { title: 'Cached projected' } } as never
+          if (meta.id === untitled.id) return { asOfSeq: 3, values: { title: null } } as never
+          if (meta.id === rowless.id) return { asOfSeq: 3, values: {} } as never
+          return undefined
+        })
+        vi.spyOn(ctx.sessionData, 'open').mockImplementation(async (id: SessionId) => {
+          coldReads += 1
+          if (id === broken.id) throw new Error('checkpoint restore failed')
+          return { header: { id } } as never
+        })
       },
     })
     result.terminal.send('/sessions')
@@ -587,7 +609,7 @@ describe('goodbye message and /sessions', () => {
     await dispose(result)
   })
 
-  it('shows a live row untitled when the cache is mounted without the registry', async () => {
+  it('shows a live row untitled when no title projection is registered', async () => {
     const current = header('main-session', 5, '/workspace')
     const result = await setup({
       cwd: '/workspace',
@@ -596,10 +618,7 @@ describe('goodbye message and /sessions', () => {
         ctx.provide('sessionQuery', {
           listSessions: () => Promise.resolve([{ header: current, live: true, persisted: false }]),
         } as never)
-        ctx.provide('sessionProjectionCache', {
-          cachedSnapshot: () => undefined,
-          coldSnapshot: async () => ({ asOfSeq: -1, values: {} }),
-        } as never)
+        ctx.provide('sessionProjectionCache', {} as never)
       },
     })
     result.terminal.send('/sessions')
@@ -1089,7 +1108,7 @@ describe('goodbye message and /sessions', () => {
     result.terminal.send('Racing corruption')
     result.terminal.send('\r')
     await tick(); await tick()
-    expect(result.terminal.output).toContain('Session open failed: session cannot be loaded: failed to inspect session')
+    expect(result.terminal.output).toContain('Session open failed: session cannot be loaded: failed to read stored session')
     expect(result.terminal.output).toContain('log changed during selection')
     expect(result.terminal.stopped).toBe(0)
     await dispose(result)
@@ -1614,6 +1633,7 @@ describe('pi-tui chat lifecycle and transcript', () => {
       source: { kind: 'user' },
     }), { surfaceOp: 'append' })
     result.session.append('assistant/message', {
+      stream: [],
       turn: 1,
       step: 1,
       message: createMessage({
@@ -1840,57 +1860,57 @@ describe('pi-tui chat lifecycle and transcript', () => {
     result.session.append('turn/end', { turn: 2, reason: { kind: 'completed' } })
     result.session.append('turn/start', { turn: 3 })
     result.session.append('step/start', { turn: 3, step: 1 })
-    result.session.append('assistant/chunk', {
+    emitChunk(result.agent, {
       turn: 3,
       step: 1,
       chunk: { type: 'block-start', index: 0, blockType: 'reasoning' },
     })
-    result.session.append('assistant/chunk', {
+    emitChunk(result.agent, {
       turn: 3,
       step: 1,
       chunk: { type: 'reasoning-delta', index: 0, text: 'live thought' },
     })
-    result.session.append('assistant/chunk', {
+    emitChunk(result.agent, {
       turn: 3,
       step: 1,
       chunk: { type: 'reasoning-delta', index: 9, text: 'unannounced thought' },
     })
-    result.session.append('assistant/chunk', {
+    emitChunk(result.agent, {
       turn: 3,
       step: 1,
       chunk: { type: 'block-end', index: 0, block: { type: 'reasoning', text: 'live thought complete' } },
     })
-    result.session.append('assistant/chunk', {
+    emitChunk(result.agent, {
       turn: 3,
       step: 1,
       chunk: { type: 'block-start', index: 1, blockType: 'text' },
     })
-    result.session.append('assistant/chunk', {
+    emitChunk(result.agent, {
       turn: 3,
       step: 1,
       chunk: { type: 'text-delta', index: 1, text: 'live answer' },
     })
-    result.session.append('assistant/chunk', {
+    emitChunk(result.agent, {
       turn: 3,
       step: 1,
       chunk: { type: 'block-end', index: 1, block: { type: 'text', text: 'live answer done' } },
     })
-    result.session.append('assistant/chunk', {
+    emitChunk(result.agent, {
       turn: 3,
       step: 1,
       chunk: { type: 'block-start', index: 2, blockType: 'tool-call' },
     })
-    result.session.append('assistant/chunk', {
+    emitChunk(result.agent, {
       turn: 3,
       step: 1,
       chunk: { type: 'block-end', index: 2, block: { type: 'tool-call', id: 'stream-tool' as never, name: 'tool', arguments: '{}' } },
     })
-    result.session.append('assistant/chunk', {
+    emitChunk(result.agent, {
       turn: 3,
       step: 1,
       chunk: { type: 'tool-call-delta', index: 2, id: 'stream-tool' as never, argumentsDelta: '{}' },
     })
-    result.session.append('assistant/chunk', {
+    emitChunk(result.agent, {
       turn: 3,
       step: 1,
       chunk: { type: 'usage', usage: { inputTokens: 1, outputTokens: 2 } },
@@ -1927,7 +1947,7 @@ describe('pi-tui chat lifecycle and transcript', () => {
     expect(result.terminal.output).toContain('Turn cancelled')
     expect(result.terminal.progress).toContain(true)
 
-    result.session.append('assistant/chunk', {
+    emitChunk(result.agent, {
       turn: 3,
       step: 1,
       chunk: { type: 'text-delta', index: 0, text: 'cleared stream' },
@@ -2044,7 +2064,7 @@ describe('pi-tui chat lifecycle and transcript', () => {
 
   it('counts failed and recovered request usage once per step', async () => {
     const result = await setup()
-    result.session.append('assistant/chunk', {
+    logAttempt(result.session, {
       turn: 1,
       step: 1,
       chunk: { type: 'usage', usage: { inputTokens: 10, outputTokens: 2 } },
@@ -2060,7 +2080,7 @@ describe('pi-tui chat lifecycle and transcript', () => {
       delayMs: 500,
       failure: { message: 'temporary', code: 'SERVER' },
     })
-    result.session.append('assistant/chunk', {
+    emitChunk(result.agent, {
       turn: 1,
       step: 2,
       chunk: { type: 'usage', usage: { inputTokens: 7, outputTokens: 3 } },
@@ -2079,7 +2099,7 @@ describe('pi-tui chat lifecycle and transcript', () => {
 
   it('retracts a failed live stream and renders its durable retry status', async () => {
     const result = await setup()
-    result.session.append('assistant/chunk', {
+    emitChunk(result.agent, {
       turn: 1,
       step: 1,
       chunk: { type: 'text-delta', index: 0, text: 'discarded partial answer' },
@@ -2332,7 +2352,7 @@ describe('pi-tui chat lifecycle and transcript', () => {
 
   it('keeps an open streamed answer through a theme rebuild', async () => {
     const result = await setup({ status: 'running' })
-    result.session.append('assistant/chunk', {
+    emitChunk(result.agent, {
       turn: 1,
       step: 1,
       chunk: { type: 'text-delta', index: 0, text: 'stream before theme' },
@@ -2345,7 +2365,7 @@ describe('pi-tui chat lifecycle and transcript', () => {
     await tick()
 
     result.terminal.output = ''
-    result.session.append('assistant/chunk', {
+    emitChunk(result.agent, {
       turn: 1,
       step: 1,
       chunk: { type: 'text-delta', index: 0, text: ' and after theme' },
@@ -2512,7 +2532,7 @@ describe('pi-tui chat lifecycle and transcript', () => {
       result = await setup({
         beforeMount(session) {
           clock += 2_000
-          session.append('assistant/chunk', { turn: 1, step: 1, chunk: { type: 'text-delta', index: 0, text: 'done' } })
+          logAttempt(session, { turn: 1, step: 1, chunk: { type: 'text-delta', index: 0, text: 'done' } })
           clock += 1_000
           session.append('step/end', { turn: 1, step: 1 })
           session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
@@ -2528,7 +2548,7 @@ describe('pi-tui chat lifecycle and transcript', () => {
       result.session.append('step/start', { turn: 2, step: 1 })
       clock += 1_000
       result.terminal.output = ''
-      result.session.append('assistant/chunk', { turn: 2, step: 1, chunk: { type: 'text-delta', index: 0, text: 'next' } })
+      emitChunk(result.agent, { turn: 2, step: 1, chunk: { type: 'text-delta', index: 0, text: 'next' } })
       await tick()
       expect(result.terminal.output).toContain('next')
     } finally {
@@ -2547,7 +2567,7 @@ describe('pi-tui chat lifecycle and transcript', () => {
     let clock = 0
     const result = await setup({ status: 'running', omitInitialLifecycle: true, now: () => clock })
     result.session.append('step/start', { turn: 1, step: 1 })
-    result.session.append('assistant/chunk', {
+    emitChunk(result.agent, {
       turn: 1,
       step: 1,
       chunk: { type: 'text-delta', index: 0, text: '1234567890abcdef' },
@@ -2559,7 +2579,7 @@ describe('pi-tui chat lifecycle and transcript', () => {
     expect(result.terminal.output).toContain('4 tok/s')
 
     result.terminal.output = ''
-    result.session.append('assistant/chunk', {
+    emitChunk(result.agent, {
       turn: 1,
       step: 1,
       chunk: { type: 'finish', reason: { kind: 'stop' } },
@@ -2580,9 +2600,12 @@ describe('pi-tui chat lifecycle and transcript', () => {
     // the cursor never shifts. Color is off in this harness.
     // Each phase swaps only the glyph character in the same slot at equal width.
     const phaseGlyph: [() => void, string][] = [
-      [() => result.session.append('assistant/chunk', { turn: 1, step: 1, chunk: { type: 'reasoning-delta', index: 0, text: 'weighing' } }), '✻ '],
-      [() => result.session.append('assistant/chunk', { turn: 1, step: 1, chunk: { type: 'text-delta', index: 1, text: 'answer' } }), '● '],
-      [() => result.session.append('tool/call', { turn: 1, step: 1, callId: 'c1' as never, name: 'bash', arguments: '{}' }), '⚙ '],
+      [() => emitChunk(result.agent, { turn: 1, step: 1, chunk: { type: 'reasoning-delta', index: 0, text: 'weighing' } }), '✻ '],
+      [() => emitChunk(result.agent, { turn: 1, step: 1, chunk: { type: 'text-delta', index: 1, text: 'answer' } }), '● '],
+      [() => {
+        appendAssistant(result.session, [{ type: 'tool-call', id: 'c1' as never, name: 'bash', arguments: '{}' }])
+        result.session.append('tool/call', { turn: 1, step: 1, callId: 'c1' as never, name: 'bash', arguments: '{}' })
+      }, '⚙ '],
     ]
     let runningWidth: number | undefined
     for (const [drive, expected] of phaseGlyph) {
@@ -2858,7 +2881,7 @@ describe('pi-tui chat lifecycle and transcript', () => {
       clock = t
       chunkIndex += 1
       result.terminal.output = ''
-      result.session.append('assistant/chunk', { turn: 1, step: 1, chunk: { type: 'text-delta', index: chunkIndex, text: '.' } })
+      emitChunk(result.agent, { turn: 1, step: 1, chunk: { type: 'text-delta', index: chunkIndex, text: '.' } })
       await tick()
       return result.terminal.output
     }
@@ -2888,7 +2911,7 @@ describe('pi-tui chat lifecycle and transcript', () => {
     let clock = 0
     const result = await setup({ status: 'running', config: { theme: { color: true, truecolor: true } }, now: () => clock })
     clock = 1_000
-    result.session.append('assistant/chunk', { turn: 1, step: 1, chunk: { type: 'text-delta', index: 0, text: '.' } })
+    emitChunk(result.agent, { turn: 1, step: 1, chunk: { type: 'text-delta', index: 0, text: '.' } })
     await tick()
 
     // End the turn: the last glyph fades out over 300 ms rather than vanishing.
@@ -2922,7 +2945,7 @@ describe('pi-tui chat lifecycle and transcript', () => {
     const frameAt = async (t: number): Promise<string> => {
       clock = t
       result.terminal.output = ''
-      result.session.append('assistant/chunk', { turn: 1, step: 1, chunk: { type: 'text-delta', index: 0, text: '.' } })
+      emitChunk(result.agent, { turn: 1, step: 1, chunk: { type: 'text-delta', index: 0, text: '.' } })
       await tick()
       return result.terminal.output
     }
@@ -3003,7 +3026,7 @@ describe('pi-tui chat lifecycle and transcript', () => {
           content: [
             { type: 'text', text: '# Heading\n\n[link](https://example.com) `code`\n\n```ts\nconst x = 1\n```\n\n> quote\n\n---\n\n- item\n\n**bold** *italic* ~~strike~~' },
             { type: 'tool-call', id: 'nested' as never, name: 'nested_tool', arguments: '{}' },
-            { type: 'tool-result', toolCallId: 'nested' as never, content: [{ type: 'reasoning', text: 'nested result' }] },
+            { type: 'reasoning', text: 'nested result' },
             { type: 'future-block' } as never,
             {} as never,
           ],
@@ -3051,7 +3074,7 @@ describe('pi-tui chat lifecycle and transcript', () => {
       beforeMount(session) {
         appendUser(session, 'first prompt')
         appendUser(session, 'second prompt')
-        session.append('assistant/chunk', {
+        logAttempt(session, {
           turn: 1,
           step: 1,
           chunk: { type: 'text-delta', index: 0, text: 'stale partial response' },
@@ -3478,13 +3501,13 @@ describe('pi-tui chat lifecycle and transcript', () => {
   it('combines session autocomplete with files and prepares send/steer references asynchronously', async () => {
     const sourceId = SessionId('source-session')
     const sourceHeader: SessionHeader = {
-      version: 0,
+      version: SESSION_FORMAT_VERSION, isSeeded: false,
       id: sourceId,
       cwd: '/workspace',
       createdAt: 1,
     }
     const noCwdHeader: SessionHeader = {
-      version: 0,
+      version: SESSION_FORMAT_VERSION, isSeeded: false,
       id: SessionId('no-cwd'),
       createdAt: 2,
     }
@@ -3523,6 +3546,10 @@ describe('pi-tui chat lifecycle and transcript', () => {
         ctx.provide('tools', { get: () => undefined } as never)
         await ctx.plugin(TestSessionQueryService)
         await ctx.plugin(SessionReferenceResolver)
+        // 0.3 completes persisted titles from the projection cache without
+        // reading every stored conversation.
+        vi.spyOn(ctx.sessionProjections, 'getProjectionsFromCache').mockImplementation(meta =>
+          meta.id === sourceId ? { asOfSeq: 1, values: { title: 'Source chat' } } as never : undefined)
       },
     })
 
@@ -3561,7 +3588,7 @@ describe('pi-tui chat lifecycle and transcript', () => {
         ctx.provide('tools', { get: () => undefined } as never)
         await ctx.plugin(TestSessionQueryService)
         await ctx.plugin(SessionReferenceResolver)
-        const source = ctx.sessions.create(SessionId('admission-src'), {
+        const source = createSession(ctx, SessionId('admission-src'), {
           meta: { cwd: process.cwd(), createdAt: 1 },
         })
         appendUser(source, 'source background')
@@ -3593,7 +3620,7 @@ describe('pi-tui chat lifecycle and transcript', () => {
         ctx.provide('tools', { get: () => undefined } as never)
         await ctx.plugin(TestSessionQueryService)
         await ctx.plugin(SessionReferenceResolver)
-        const source = ctx.sessions.create(SessionId('prepared-source'), {
+        const source = createSession(ctx, SessionId('prepared-source'), {
           meta: { cwd: process.cwd(), createdAt: 1 },
         })
         appendUser(source, 'source background')
@@ -3651,6 +3678,7 @@ describe('pi-tui chat lifecycle and transcript', () => {
       const assembly = await result.ctx.systemPrompt.assemble(assembleContextFor(result.agent))
       expect(assembly.sections).toContainEqual({
         name: 'ui:tui-file-reference',
+        order: 99,
         text: FILE_REFERENCE_PROMPT,
       })
 
@@ -3690,6 +3718,7 @@ describe('pi-tui chat lifecycle and transcript', () => {
       const assembly = await result.ctx.systemPrompt.assemble(assembleContextFor(result.agent))
       expect(assembly.sections).not.toContainEqual({
         name: 'ui:tui-file-reference',
+        order: 99,
         text: FILE_REFERENCE_PROMPT,
       })
       await result.ctx.fiber.dispose()
@@ -3755,7 +3784,7 @@ describe('pi-tui chat lifecycle and transcript', () => {
         ctx.provide('tools', { get: () => undefined } as never)
         await ctx.plugin(TestSessionQueryService)
         await ctx.plugin(SessionReferenceResolver)
-        const source = ctx.sessions.create(unsafeId, { meta: { cwd: unsafeCwd, createdAt: 1 } })
+        const source = createSession(ctx, unsafeId, { meta: { cwd: unsafeCwd, createdAt: 1 } })
         appendUser(source, 'safe background')
       },
     })
@@ -3951,7 +3980,7 @@ describe('pi-tui chat lifecycle and transcript', () => {
         ctx.provide('tools', { get: () => undefined } as never)
         await ctx.plugin(TestSessionQueryService)
         await ctx.plugin(SessionReferenceResolver)
-        ctx.sessions.create(SessionId('source'))
+        createSession(ctx, SessionId('source'))
       },
     })
     const mention = formatSessionReferenceMention({ sessionId: SessionId('source') })
@@ -3984,7 +4013,7 @@ describe('pi-tui chat lifecycle and transcript', () => {
     result.terminal.send('\x03')
 
     let pendingSignal: AbortSignal | undefined
-    prepare.mockImplementation((_agent, _content, _references, signal) => new Promise((_resolve, reject) => {
+    prepare.mockImplementation((_agent, _content, _references, _route, signal) => new Promise((_resolve, reject) => {
       pendingSignal = signal
       signal?.addEventListener('abort', () => { reject(new Error('aborted')) }, { once: true })
     }))
@@ -4001,7 +4030,7 @@ describe('pi-tui chat lifecycle and transcript', () => {
         ctx.provide('tools', { get: () => undefined } as never)
         await ctx.plugin(TestSessionQueryService)
         await ctx.plugin(SessionReferenceResolver)
-        ctx.sessions.create(SessionId('source'))
+        createSession(ctx, SessionId('source'))
       },
     })
     let resolveAfterDispose: (() => void) | undefined
@@ -4145,17 +4174,11 @@ describe('pi-tui chat lifecycle and transcript', () => {
     result.terminal.send('\r')
     await tick()
     expect(result.terminal.output.slice(resetDefaultOutput)).toContain('Reasoning effort: Default.')
-    const explicitResetSeed: LlmCallConfig = {
-      provider: 'beta',
-      model: 'b1',
-      reasoningEffort: ReasoningEffortId('max'),
-    }
-    await result.ctx.systemPrompt.assemble(assembleContextFor(result.agent))
-    await expect(agentEvents(result.ctx, result.agent).waterfall(
-      'agent/request',
-      { turn: 0, step: 0, signal: new AbortController().signal },
-      () => Promise.resolve(explicitResetSeed),
-    )).resolves.toEqual({ provider: 'alpha', model: 'shared' })
+    // A durable agent selection, including a deliberately cleared effort, is
+    // now captured before the agent/request middleware runs.
+    expect(result.agent.model.current()).toEqual({ provider: 'alpha', model: 'shared' })
+    expect(result.session.snapshotEvents().findLast(event => event.type === 'model/selection')?.data)
+      .toEqual({ provider: 'alpha', model: 'shared' })
 
     const nonReasoningOutput = result.terminal.output.length
     result.terminal.send('/model')
@@ -4174,22 +4197,17 @@ describe('pi-tui chat lifecycle and transcript', () => {
     await vi.waitFor(() => {
       expect(result.terminal.output.slice(nonReasoningOutput)).toContain('Model is already beta/shared.')
     })
-    await result.ctx.systemPrompt.assemble(assembleContextFor(result.agent))
+    const stepSelection = result.agent.model.current()
+    expect(stepSelection).toEqual({ provider: 'beta', model: 'shared' })
+    await result.ctx.systemPrompt.assemble({ ...assembleContextFor(result.agent), modelSelection: stepSelection })
     result.terminal.send('/model alpha/a1')
     result.terminal.send('\r')
     await vi.waitFor(() => {
       expect(result.terminal.output.slice(nonReasoningOutput)).toContain('Reasoning effort: Low.')
     })
-    const inheritedEffort: LlmCallConfig = {
-      provider: 'alpha',
-      model: 'a1',
-      reasoningEffort: ReasoningEffortId('max'),
-    }
-    await expect(agentEvents(result.ctx, result.agent).waterfall(
-      'agent/request',
-      { turn: 0, step: 0, signal: new AbortController().signal },
-      () => Promise.resolve(inheritedEffort),
-    )).resolves.toEqual({ provider: 'beta', model: 'shared' })
+    // A completed selection applies to future steps, leaving the in-flight route intact.
+    expect(stepSelection).toEqual({ provider: 'beta', model: 'shared' })
+    expect(result.agent.model.current()).toEqual({ provider: 'alpha', model: 'a1', reasoningEffort: ReasoningEffortId('low') })
 
     result.agent.status = 'running'
     result.terminal.send('/model')
@@ -4226,17 +4244,16 @@ describe('pi-tui chat lifecycle and transcript', () => {
     expect(result.terminal.output).toContain('b1 max  ')
     expect(result.terminal.output).toContain('25%')
     expect(result.terminal.output).not.toContain('tools:collapsed')
-    const assembly = await result.ctx.systemPrompt.assemble(assembleContextFor(result.agent))
+    const selection = result.agent.model.current()
+    const assembly = await result.ctx.systemPrompt.assemble({ ...assembleContextFor(result.agent), modelSelection: selection })
     expect(assembly.variables).toMatchObject({ provider: 'beta', model: 'b1' })
-    const seed: LlmCallConfig = { provider: 'alpha', model: 'a1', temperature: 0.2 }
+    expect(selection).toEqual({ provider: 'beta', model: 'b1', reasoningEffort: ReasoningEffortId('max') })
+    const seed: LlmCallConfig = { ...selection!, temperature: 0.2 }
     const request = await agentEvents(result.ctx, result.agent).waterfall(
       'agent/request', { turn: 1, step: 0, signal: new AbortController().signal }, () => Promise.resolve(seed),
     )
     expect(request).toEqual({
-      provider: 'beta',
-      model: 'b1',
-      reasoningEffort: ReasoningEffortId('max'),
-      temperature: 0.2,
+      provider: 'beta', model: 'b1', reasoningEffort: ReasoningEffortId('max'), temperature: 0.2,
     })
     await dispose(result)
   })
@@ -4300,7 +4317,7 @@ describe('pi-tui chat lifecycle and transcript', () => {
         ctx.provide('tools', { get: () => undefined } as never)
         await ctx.plugin(TestSessionQueryService)
         await ctx.plugin(SessionReferenceResolver)
-        ctx.sessions.create(sourceId)
+        createSession(ctx, sourceId)
       },
     })
     const preparation = Promise.withResolvers<{ content: { type: 'text'; text: string }[] }>()
@@ -4325,7 +4342,7 @@ describe('pi-tui chat lifecycle and transcript', () => {
         ctx.provide('tools', { get: () => undefined } as never)
         await ctx.plugin(TestSessionQueryService)
         await ctx.plugin(SessionReferenceResolver)
-        const source = ctx.sessions.create(sourceId)
+        const source = createSession(ctx, sourceId)
         appendUser(source, 'context available only to the queued turn')
       },
     })
@@ -4357,7 +4374,7 @@ describe('pi-tui chat lifecycle and transcript', () => {
           ctx.provide('tools', { get: () => undefined } as never)
           await ctx.plugin(TestSessionQueryService)
           await ctx.plugin(SessionReferenceResolver)
-          const source = ctx.sessions.create(sourceId)
+          const source = createSession(ctx, sourceId)
           appendUser(source, 'reference context for the edited message')
         },
       })
@@ -4451,12 +4468,8 @@ describe('pi-tui chat lifecycle and transcript', () => {
     result.terminal.send('\x1b[B')
     result.terminal.send('\r')
     await vi.waitFor(() => { expect(result.terminal.output).toContain('Reasoning effort: High.') })
-    await result.ctx.systemPrompt.assemble(assembleContextFor(result.agent))
-    const request = await agentEvents(result.ctx, result.agent).waterfall(
-      'agent/request',
-      { turn: 0, step: 0, signal: new AbortController().signal },
-      () => Promise.resolve({ provider: 'seed', model: 'seed' }),
-    )
+    const request = result.agent.model.current()
+    expect(result.session.snapshotEvents().findLast(event => event.type === 'model/selection')?.data).toEqual(request)
     expect(request).toEqual({ provider: 'alpha', model: 'a1', reasoningEffort: ReasoningEffortId('high') })
 
     result.terminal.send('/effort low')
@@ -4878,7 +4891,7 @@ describe('pi-tui chat lifecycle and transcript', () => {
 
   it('handles agent errors and disposal without leaking unrelated session events', async () => {
     const events = await setup()
-    const unrelatedSession = events.ctx.sessions.create(SessionId('unrelated-session'))
+    const unrelatedSession = createSession(events.ctx, SessionId('unrelated-session'))
     const unrelatedAgent = { ...events.agent, id: unrelatedSession.id, session: unrelatedSession }
     unrelatedSession.append('turn/start', { turn: 1 })
     unrelatedSession.append('todo/write', { todos: [{ content: 'hidden', status: 'pending' }] })
@@ -5636,7 +5649,7 @@ describe('tool cards and surface replay', () => {
         callId: 'c7' as never,
         content: [
           { type: 'tool-call', id: 'inner' as never, name: 'inner', arguments: '{}' },
-          { type: 'tool-result', toolCallId: 'inner' as never, content: [{ type: 'text', text: 'nested output' }] },
+          { type: 'text', text: 'nested output' },
           { type: 'future-result' } as never,
         ],
         isError: false,
@@ -6008,6 +6021,7 @@ describe('tool cards and surface replay', () => {
     const result = await setup({ tools })
     appendUser(result.session, 'old prompt')
     result.session.append('assistant/message', {
+      stream: [],
       turn: 1,
       step: 1,
       message: createMessage({
@@ -6040,7 +6054,7 @@ describe('tool cards and surface replay', () => {
         content: [{ ...originalResult, content: [{ type: 'text', text: 'pruned result copy' }] }] as [typeof originalResult],
       }),
     }, {
-      surfaceOp: { op: 'replace', start: toolResult.seq, end: toolResult.seq },
+      surfaceOp: { op: 'replace', startSeq: toolResult.seq, endSeq: toolResult.seq },
       sourceEventSeqs: [toolResult.seq],
     })
     const nodes = [...result.session.surface.nodes]
@@ -6048,29 +6062,19 @@ describe('tool cards and surface replay', () => {
       content: [{ type: 'text', text: '<context_checkpoint>model-only summary payload</context_checkpoint>' }],
       source: compactCheckpointSource(CompactionId('test-compaction')),
     }), {
-      surfaceOp: { op: 'replace', start: nodes[0], end: nodes.at(-1) as number },
+      surfaceOp: { op: 'replace', startSeq: nodes[0], endSeq: nodes.at(-1) as number },
       sourceEventSeqs: nodes,
     })
-    // A regenerated assistant message replaces one node without summarizing
-    // anything, so it marks no boundary either.
-    const generic = result.session.append('assistant/message', {
-      turn: 1,
-      step: 1,
-      message: createMessage({
-        role: 'assistant',
-        content: [{ type: 'text', text: 'generic replacement copy' }],
-        source: {
-          kind: 'model',
-          ...{ provider: 'mock', model: 'deepseek-v4-flash' },
-        },
-      }),
-    }, { surfaceOp: { op: 'replace', start: checkpoint.seq, end: checkpoint.seq }, sourceEventSeqs: [checkpoint.seq] })
-    // Only a checkpoint carrying the compaction seam's source marks a boundary:
-    // another plugin replacing a node is model-only.
+    // A generic replacement must not get mistaken for a compaction. In 0.3
+    // assistant/message owns its stream and cannot carry sourceEventSeqs.
+    const generic = result.session.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'generic replacement copy' }],
+      source: { kind: 'plugin', plugin: 'test' },
+    }), { surfaceOp: { op: 'replace', startSeq: checkpoint.seq, endSeq: checkpoint.seq }, sourceEventSeqs: [checkpoint.seq] })
     result.session.append('user/message', createUserMessage({
       content: [{ type: 'text', text: 'foreign plugin replacement copy' }],
       source: { kind: 'plugin', plugin: 'other' },
-    }), { surfaceOp: { op: 'replace', start: generic.seq, end: generic.seq }, sourceEventSeqs: [generic.seq] })
+    }), { surfaceOp: { op: 'replace', startSeq: generic.seq, endSeq: generic.seq }, sourceEventSeqs: [generic.seq] })
     await tick()
 
     result.terminal.resize(89)
@@ -6133,6 +6137,7 @@ describe('tool cards and surface replay', () => {
       beforeMount(session) {
         appendUser(session, 'prompt before compaction')
         session.append('assistant/message', {
+          stream: [],
           turn: 1,
           step: 1,
           message: createMessage({
@@ -6149,7 +6154,7 @@ describe('tool cards and surface replay', () => {
           content: [{ type: 'text', text: '<context_checkpoint>stored model-only payload</context_checkpoint>' }],
           source: compactCheckpointSource(CompactionId('test-compaction')),
         }), {
-          surfaceOp: { op: 'replace', start: nodes[0], end: nodes.at(-1) as number },
+          surfaceOp: { op: 'replace', startSeq: nodes[0], endSeq: nodes.at(-1) as number },
           sourceEventSeqs: nodes,
         })
         // A later exchange compacts again: only the LAST checkpoint owns the
@@ -6163,7 +6168,7 @@ describe('tool cards and surface replay', () => {
           content: [{ type: 'text', text: '<context_checkpoint>second payload</context_checkpoint>' }],
           source: compactCheckpointSource(CompactionId('test-compaction-2')),
         }), {
-          surfaceOp: { op: 'replace', start: second.seq, end: second.seq },
+          surfaceOp: { op: 'replace', startSeq: second.seq, endSeq: second.seq },
           sourceEventSeqs: [second.seq],
         })
       },
@@ -6280,10 +6285,10 @@ describe('tool cards and surface replay', () => {
     result.terminal.send('\x0f')
     result.terminal.send('\x0f')
     await tick()
-    result.session.append('assistant/chunk', { turn: 1, step: 1, chunk: { type: 'text-delta', index: 0, text: 'live first' } })
+    emitChunk(result.agent, { turn: 1, step: 1, chunk: { type: 'text-delta', index: 0, text: 'live first' } })
     result.session.append('step/end', { turn: 1, step: 1 })
     result.session.append('step/start', { turn: 1, step: 2 })
-    result.session.append('assistant/chunk', { turn: 1, step: 2, chunk: { type: 'text-delta', index: 0, text: 'live second' } })
+    emitChunk(result.agent, { turn: 1, step: 2, chunk: { type: 'text-delta', index: 0, text: 'live second' } })
     await tick()
     result.terminal.send('\x0c')
     await tick()
@@ -7137,7 +7142,7 @@ describe('application exit', () => {
     const rootDispose = vi.fn(() => Promise.resolve())
     const childDispose = vi.fn(() => Promise.resolve())
     const ctx = {
-      root: { fiber: { dispose: rootDispose } },
+      [Context.root]: { fiber: { dispose: rootDispose } },
       fiber: { dispose: childDispose },
     } as unknown as Context
     const exit = vi.fn()
@@ -7155,7 +7160,7 @@ describe('application exit', () => {
       let settle!: () => void
       const disposal = new Promise<void>((resolve) => { settle = resolve })
       const ctx = {
-        root: { fiber: { dispose: () => disposal } },
+        [Context.root]: { fiber: { dispose: () => disposal } },
       } as unknown as Context
       const exit = vi.fn()
       disposeRootAndExit(ctx, 9, exit)
@@ -7175,7 +7180,7 @@ describe('application exit', () => {
 
   it('exits after a rejected root disposal without an unhandled rejection', async () => {
     const ctx = {
-      root: { fiber: { dispose: () => Promise.reject(new Error('cleanup failed')) } },
+      [Context.root]: { fiber: { dispose: () => Promise.reject(new Error('cleanup failed')) } },
     } as unknown as Context
     const exit = vi.fn()
     disposeRootAndExit(ctx, 5, exit)
@@ -7189,16 +7194,16 @@ describe('terminal mounting', () => {
   it('starts immediately when the configured agent already exists', async () => {
     const ctx = new Context()
     provideTokenMeter(ctx)
-    await ctx.plugin(SessionStore)
+    await mountSessions(ctx)
     await ctx.plugin(AgentRegistry)
     await ctx.plugin(CommandService)
     await ctx.plugin(UserInteractionService)
     await ctx.plugin(TuiPromptService)
     ctx.provide('tools', { get: () => undefined } as never)
     provideWorkspaceRegistry(ctx)
-    const session = ctx.sessions.create(SessionId('main'))
-    ctx.agents.register({
-      id: session.id, options: {}, session, status: 'idle', ctx,
+    const session = createSession(ctx, SessionId('main'))
+    await ctx.agents.register({
+      id: session.id, options: {}, session, model: testModel(session), status: 'idle', ctx,
       followup: () => {}, steer: () => ({ outcome: Promise.resolve({ status: 'rejected' as const }) }), inject: () => {}, send: () => {}, updateInbox: () => 'not-found', reserveTurnAdmission: () => undefined, cancel() {}, whenIdle: () => Promise.resolve(),
     })
     const terminal = new FakeTerminal()
@@ -7211,7 +7216,7 @@ describe('terminal mounting', () => {
   it('waits for its configured agent before starting the TUI', async () => {
     const ctx = new Context()
     provideTokenMeter(ctx)
-    await ctx.plugin(SessionStore)
+    await mountSessions(ctx)
     await ctx.plugin(AgentRegistry)
     await ctx.plugin(CommandService)
     await ctx.plugin(UserInteractionService)
@@ -7222,19 +7227,19 @@ describe('terminal mounting', () => {
     mountTui(ctx, { sessionId: 'late-session', theme: { color: false } }, { terminal, exit: vi.fn() })
     expect(terminal.started).toBe(0)
 
-    const otherSession = ctx.sessions.create(SessionId('other-session'))
-    ctx.agents.register({
-      id: otherSession.id, options: {}, session: otherSession, status: 'idle', ctx,
+    const otherSession = createSession(ctx, SessionId('other-session'))
+    await ctx.agents.register({
+      id: otherSession.id, options: {}, session: otherSession, model: testModel(otherSession), status: 'idle', ctx,
       followup: () => {}, steer: () => ({ outcome: Promise.resolve({ status: 'rejected' as const }) }), inject: () => {}, send: () => {}, updateInbox: () => 'not-found', reserveTurnAdmission: () => undefined, cancel() {}, whenIdle: () => Promise.resolve(),
     })
     expect(terminal.started).toBe(0)
 
-    const session = ctx.sessions.create(SessionId('late-session'))
+    const session = createSession(ctx, SessionId('late-session'))
     const agent = {
-      id: session.id, options: {}, session, status: 'idle', ctx,
+      id: session.id, options: {}, session, model: testModel(session), status: 'idle', ctx,
       followup: () => {}, steer: () => ({ outcome: Promise.resolve({ status: 'rejected' as const }) }), inject: () => {}, send: () => {}, updateInbox: () => 'not-found', reserveTurnAdmission: () => undefined, cancel() {}, whenIdle: () => Promise.resolve(),
     } as Agent
-    ctx.agents.register(agent)
+    await ctx.agents.register(agent)
     await tick()
     expect(terminal.started).toBe(1)
     await ctx.fiber.dispose()
@@ -7243,7 +7248,7 @@ describe('terminal mounting', () => {
   it('prints a matching live startup failure and exits instead of waiting forever', async () => {
     const ctx = new Context()
     provideTokenMeter(ctx)
-    await ctx.plugin(SessionStore)
+    await mountSessions(ctx)
     await ctx.plugin(AgentRegistry)
     await ctx.plugin(CommandService)
     await ctx.plugin(UserInteractionService)
@@ -7253,16 +7258,16 @@ describe('terminal mounting', () => {
     const exit = vi.fn()
     mountTui(ctx, { sessionId: 'main-session', theme: { color: false } }, { terminal, exit })
 
-    ctx.emit('agent-loop/config-start-failed', { sessionId: SessionId('other-session'), error: new Error('other failed') })
+    ctx.emit('tui/start-failed', { sessionId: SessionId('other-session'), error: new Error('other failed') })
     expect(terminal.output).toBe('')
     expect(exit).not.toHaveBeenCalled()
-    ctx.emit('agent-loop/config-start-failed', { sessionId: SessionId('main-session'), error: new Error('resume \u001b]2;failure-controlled\u0007') })
+    ctx.emit('tui/start-failed', { sessionId: SessionId('main-session'), error: new Error('resume \u001b]2;failure-controlled\u0007') })
     expect(terminal.output).toBe('ui-tui: session "main-session" failed to start: resume \\x1b]2;failure-controlled\\x07\n')
     expect(exit).toHaveBeenCalledWith(1)
 
-    const session = ctx.sessions.create(SessionId('main-session'))
-    ctx.agents.register({
-      id: session.id, options: {}, session, status: 'idle', ctx,
+    const session = createSession(ctx, SessionId('main-session'))
+    await ctx.agents.register({
+      id: session.id, options: {}, session, model: testModel(session), status: 'idle', ctx,
       followup: () => {}, steer: () => ({ outcome: Promise.resolve({ status: 'rejected' as const }) }), inject: () => {}, send: () => {}, updateInbox: () => 'not-found', reserveTurnAdmission: () => undefined, cancel() {}, whenIdle: () => Promise.resolve(),
     })
     await tick()
@@ -7273,7 +7278,7 @@ describe('terminal mounting', () => {
   it('renders an uncoercible startup failure without escaping the display boundary', async () => {
     const ctx = new Context()
     provideTokenMeter(ctx)
-    await ctx.plugin(SessionStore)
+    await mountSessions(ctx)
     await ctx.plugin(AgentRegistry)
     await ctx.plugin(CommandService)
     await ctx.plugin(UserInteractionService)
@@ -7283,7 +7288,7 @@ describe('terminal mounting', () => {
     const exit = vi.fn()
 
     mountTui(ctx, { sessionId: 'main-session', theme: { color: false } }, { terminal, exit })
-    ctx.emit('agent-loop/config-start-failed', { sessionId: SessionId('main-session'), error: {
+    ctx.emit('tui/start-failed', { sessionId: SessionId('main-session'), error: {
       toString(): string { throw new Error('coercion failed') },
     } })
 
@@ -7296,18 +7301,18 @@ describe('terminal mounting', () => {
   it('rolls back providers, listeners, and terminal state when startup fails', async () => {
     const ctx = new Context()
     provideTokenMeter(ctx)
-    await ctx.plugin(SessionStore)
+    await mountSessions(ctx)
     await ctx.plugin(AgentRegistry)
     await ctx.plugin(CommandService)
     await ctx.plugin(UserInteractionService)
     await ctx.plugin(TuiPromptService)
     ctx.provide('tools', { get: () => undefined } as never)
     provideWorkspaceRegistry(ctx)
-    const session = ctx.sessions.create(SessionId('failed-start-session'))
+    const session = createSession(ctx, SessionId('failed-start-session'))
     session.append('turn/start', { turn: 1 })
     session.append('step/start', { turn: 1, step: 1 })
-    ctx.agents.register({
-      id: session.id, options: {}, session, status: 'running', ctx,
+    await ctx.agents.register({
+      id: session.id, options: {}, session, model: testModel(session), status: 'running', ctx,
       followup: () => {}, steer: () => ({ outcome: Promise.resolve({ status: 'rejected' as const }) }), inject: () => {}, send: () => {}, updateInbox: () => 'not-found', reserveTurnAdmission: () => undefined, cancel() {}, whenIdle: () => Promise.resolve(),
     })
     const terminal = new FakeTerminal()
@@ -7326,7 +7331,7 @@ describe('terminal mounting', () => {
     expect(ctx.get('tui')).toBeUndefined()
     await expect(ctx.userQuestions.ask({ questions: [{ id: 'late', question: 'Late?' }] }))
       .rejects.toMatchObject({ code: 'NO_PROVIDER' })
-    session.append('assistant/chunk', {
+    emitChunk(ctx.agents.get(session.id)!, {
       turn: 1,
       step: 1,
       chunk: { type: 'text-delta', index: 0, text: 'must not render' },
@@ -7347,17 +7352,18 @@ describe('terminal mounting', () => {
       listModels: () => Promise.resolve([]),
       resolveModelInfo: () => context.promise,
     } as never)
-    await ctx.plugin(SessionStore)
+    await mountSessions(ctx)
     await ctx.plugin(AgentRegistry)
     await ctx.plugin(CommandService)
     await ctx.plugin(UserInteractionService)
     await ctx.plugin(TuiPromptService)
     ctx.provide('tools', { get: () => undefined } as never)
     provideWorkspaceRegistry(ctx)
-    const session = ctx.sessions.create(SessionId('failed-construction-session'))
-    ctx.agents.register({
+    const session = createSession(ctx, SessionId('failed-construction-session'))
+    await ctx.agents.register({
       id: session.id,
       options: { provider: 'deepseek-official', model: 'deepseek-v4-pro' },
+      model: testModel(session, { provider: 'deepseek-official', model: 'deepseek-v4-pro' }),
       session,
       status: 'idle',
       ctx,
@@ -7386,6 +7392,7 @@ describe('terminal mounting', () => {
   it('throws when createTuiChat is called without the configured agent', async () => {
     const ctx = new Context()
     provideTokenMeter(ctx)
+    await mountSessions(ctx)
     await ctx.plugin(AgentRegistry)
     await ctx.plugin(CommandService)
     await ctx.plugin(UserInteractionService)
@@ -7420,7 +7427,7 @@ describe('terminal mounting', () => {
     // (ESC [?997;2n = light, ESC [?997;1n = dark).
     result.agent.status = 'running'
     agentEvents(result.ctx, result.agent).emit('agent/status', { status: 'running' })
-    result.session.append('assistant/chunk', {
+    emitChunk(result.agent, {
       turn: 1,
       step: 1,
       chunk: { type: 'text-delta', index: 0, text: 'stream survives scheme change' },
@@ -7431,7 +7438,7 @@ describe('terminal mounting', () => {
     await tick()
     expect(result.terminal.output).toContain('deepseek-v4-flash')
     const continuationOffset = result.terminal.output.length
-    result.session.append('assistant/chunk', {
+    emitChunk(result.agent, {
       turn: 1,
       step: 1,
       chunk: { type: 'text-delta', index: 0, text: ' and continues' },

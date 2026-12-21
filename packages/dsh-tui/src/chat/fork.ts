@@ -10,7 +10,7 @@
 import { randomUUID } from 'node:crypto'
 import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
 import { errorChain } from '@deepseek-ai/dsh-llm'
-import { SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
+import { SessionId, SessionLogOffset, type SessionEvent } from '@deepseek-ai/dsh-session'
 import type { ChannelNotice, ChatChannelDeps } from './channel.ts'
 
 const ASSISTANT_SESSION_ID = SessionId('assistant')
@@ -65,7 +65,7 @@ export async function forkSession(deps: ForkDeps): Promise<void> {
     deps.appendNotice('The assistant conversation cannot be forked into a project session.', 'warning')
     return
   }
-  const events = agent.session.events
+  const events = await agent.session.readEvents()
   const cut = forkCut(events)
   if (cut === undefined) {
     deps.appendNotice('No completed turn to fork from yet.', 'warning')
@@ -76,8 +76,11 @@ export async function forkSession(deps: ForkDeps): Promise<void> {
   try {
     const handle = await deps.ctx.agents.create({
       sessionId,
+      agentOptions: agent.options,
       seed: events.slice(0, cut),
-      meta: { cwd, parentSession: agent.session.id, seedLength: cut },
+      meta: { cwd, parentSession: agent.session.id, isSeeded: true },
+      inheritedEventCount: SessionLogOffset(cut),
+      parentSource: { sessionId: agent.session.id, endSeq: SessionLogOffset(cut) },
     })
     await deps.activate(handle)
   } catch (error) {

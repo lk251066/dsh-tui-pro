@@ -1,8 +1,10 @@
+import { logAttempt } from './harness.ts'
+import { createSession, mountSessions, mountNativeTools, executeTool } from './session-fixture.ts'
 import { describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import AgentRegistry, { type Agent } from '@deepseek-ai/dsh-agent'
-import { CallId, createMessage, createUserMessage, type UserMessage } from '@deepseek-ai/dsh-llm'
-import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
+import { ToolCallId, createMessage, createUserMessage, type UserMessage } from '@deepseek-ai/dsh-llm'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRegistry from '@deepseek-ai/dsh-tools'
 import { installAssistantTools } from '../src/chat/assistant-tools.ts'
@@ -11,7 +13,7 @@ import type { WorkspaceSessions } from '../src/chat/workspace-sessions.ts'
 import type { TuiSessionSlot } from '../src/index.ts'
 
 function agent(ctx: Context, id: ReturnType<typeof SessionId>, cwd: string): Agent {
-  const session = ctx.sessions.create(id, { meta: { cwd } })
+  const session = createSession(ctx, id, { meta: { cwd } })
   return {
     id,
     options: {},
@@ -32,19 +34,21 @@ function agent(ctx: Context, id: ReturnType<typeof SessionId>, cwd: string): Age
 describe('assistant tools', () => {
   it('executes list, create, add, remove, switch, and send operations', async () => {
     const ctx = new Context()
-    await ctx.plugin(SessionStore)
+    await mountSessions(ctx)
     await ctx.plugin(AgentRegistry)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRegistry)
+    mountNativeTools(ctx)
     const cwd = process.cwd()
     const targetId = SessionId('active-target')
     const target = agent(ctx, targetId, cwd)
-    ctx.agents.register(target)
+    await ctx.agents.register(target)
     target.session.append('user/message', createUserMessage({
       source: { kind: 'user' },
       content: [{ type: 'text', text: 'first question' }],
     }), { surfaceOp: 'append' })
     target.session.append('assistant/message', {
+      stream: [],
       turn: 1,
       step: 1,
       message: createMessage({
@@ -53,7 +57,7 @@ describe('assistant tools', () => {
         content: [
           { type: 'reasoning', text: 'private reasoning' },
           { type: 'text', text: 'first answer' },
-          { type: 'tool-call', id: CallId('hidden-call'), name: 'hidden_tool', arguments: '{}' },
+          { type: 'tool-call', id: ToolCallId('hidden-call'), name: 'hidden_tool', arguments: '{}' },
         ],
       }),
     }, { surfaceOp: 'append' })
@@ -61,7 +65,7 @@ describe('assistant tools', () => {
       source: { kind: 'plugin', plugin: 'hidden-context' },
       content: [{ type: 'text', text: 'hidden context' }],
     }), { surfaceOp: 'append' })
-    target.session.append('assistant/chunk', {
+    logAttempt(target.session, {
       turn: 2,
       step: 1,
       chunk: { type: 'text-delta', index: 0, text: 'unfinished output' },
@@ -71,6 +75,7 @@ describe('assistant tools', () => {
       content: [{ type: 'image', attachment: { attachmentId: 'image-1' as never, mediaType: 'image/png', bytes: 1 } }],
     }), { surfaceOp: 'append' })
     target.session.append('assistant/message', {
+      stream: [],
       turn: 2,
       step: 1,
       message: createMessage({
@@ -82,7 +87,7 @@ describe('assistant tools', () => {
     const active = new Set([targetId])
     const readSession = vi.fn(async (sessionId: ReturnType<typeof SessionId>) => {
       if (sessionId !== targetId) throw new Error('session not found')
-      return { session: structuredClone(target.session.header), events: structuredClone([...target.session.events]) }
+      return { session: structuredClone(target.session.header), events: structuredClone([...target.session.snapshotEvents()]) }
     })
     ctx.provide('sessionQuery', { readSession } as never)
     const workspace = {
@@ -105,7 +110,7 @@ describe('assistant tools', () => {
     ctx.agents.setFactory({
       async createAgent(_owner, options) {
         const created = agent(ctx, options.sessionId, options.meta?.cwd ?? cwd)
-        ctx.agents.register(created)
+        await ctx.agents.register(created)
         return { agent: created, dispose: async () => {} }
       },
       async resume() {
@@ -120,7 +125,7 @@ describe('assistant tools', () => {
       registry.adopt(handle.agent, options?.activate)
     })
     await vi.waitFor(() => {
-      expect(ctx.tools.schemas().map(schema => schema.name).sort()).toEqual([
+      expect(ctx.tools.getAll().map(schema => schema.name).sort()).toEqual([
         'add_session_to_workspace',
         'create_workspace_session',
         'list_sessions',
@@ -131,8 +136,8 @@ describe('assistant tools', () => {
       ])
     })
     let call = 0
-    const execute = (name: string, args: unknown) => ctx.tools.execute({
-      callId: CallId(`assistant-tool-${++call}`),
+    const execute = (name: string, args: unknown) => executeTool(ctx, {
+      callId: ToolCallId(`assistant-tool-${++call}`),
       name,
       arguments: args,
       signal: new AbortController().signal,
@@ -176,7 +181,7 @@ describe('assistant tools', () => {
     readSession.mockImplementationOnce(async (sessionId) => {
       if (sessionId !== targetId) throw new Error('session not found')
       active.delete(targetId)
-      return { session: structuredClone(target.session.header), events: structuredClone([...target.session.events]) }
+      return { session: structuredClone(target.session.header), events: structuredClone([...target.session.snapshotEvents()]) }
     })
     expect((await execute('read_session_conversation', { session_id: targetId })).isError).toBe(true)
     active.add(targetId)

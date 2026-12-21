@@ -175,7 +175,12 @@ describe('editor frame border modes', () => {
     const result = await createTuiTestHarness(terminal, vi.fn(), {
       status: 'running',
       config: { theme: { color: true } },
-      beforeMount(session) { appendUser(session, 'seed prompt') },
+      beforeMount(session, ctx) {
+        appendUser(session, 'seed prompt')
+        ctx.provide('planMode', {
+          get: () => ({ active: session.snapshotEvents().findLast(event => event.type === 'plan/mode')?.data.active ?? false }),
+        } as never)
+      },
     })
     await new Promise(resolve => setTimeout(resolve, 25))
     // Running keeps the border dim (the working line and prompt glyph own that state).

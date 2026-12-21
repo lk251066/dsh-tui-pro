@@ -21,7 +21,7 @@ import {
 } from '@earendil-works/pi-tui'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent, AgentStatus } from '@deepseek-ai/dsh-agent'
-import type { ContentBlock, MessageId } from '@deepseek-ai/dsh-llm'
+import type { ContentBlock, LlmAttemptId, MessageId, TimedStreamChunk } from '@deepseek-ai/dsh-llm'
 import {
   isReplacementSurfaceEvent,
   type SessionEvent,
@@ -36,6 +36,8 @@ import {
   TIMING_BUCKET_GLYPHS,
   TOOL_SPINNER_FRAMES,
   TOOL_SPINNER_INTERVAL_MS,
+  streamPhase,
+  type TimingBucket,
   type StepPosition,
 } from './timing.ts'
 import type { ResolvedTuiConfig } from '../config.ts'
@@ -183,6 +185,9 @@ export interface SessionChannel {
   isCompacting(): boolean
   /** Rolling output speed for the current model step. */
   liveTokenRate(): number | undefined
+  /** The active attempt survives a focus switch until its end frame. */
+  livePhase(): TimingBucket | undefined
+  disposeStream(): void
   /** Render clock of the running turn's start (working-line input). */
   runningStartedAt(): number | undefined
   /** Render clock of the live compaction's start, when one runs. */
@@ -212,7 +217,7 @@ export interface SessionChannel {
   /** Unregister the listeners `attach` registered. */
   detach(): void
   /** Render one session event into the transcript. */
-  renderEvent(event: SessionEvent, options: { addHistory: boolean; renderChunks: boolean; trackLive: boolean }): void
+  renderEvent(event: SessionEvent, options: { addHistory: boolean; trackLive: boolean }): void
   /** Re-derive the whole transcript from the session log. */
   rebuildTranscript(populateHistory: boolean): void
   /** Re-derive the transcript only when the detached channel missed log events. */
@@ -268,7 +273,7 @@ export function createSessionChannel(deps: SessionChannelDeps): SessionChannel {
   // Correlation ids avoid guessing whether a running-state submission actually
   // joined steering or fell back to the queued-turn FIFO during turn close.
   const pendingSteering = new Set<MessageId>()
-  const tokens = sessionTokens(agent.session)
+  let tokens = sessionTokens(agent.session)
   const toolCards = new Map<string, ToolCardComponent>()
   const allToolCards = new Set<ToolCardComponent>()
   /** Every collapsed tool group in the transcript, for visibility and animation passes. */
@@ -417,7 +422,6 @@ export function createSessionChannel(deps: SessionChannelDeps): SessionChannel {
     event: SessionEvent,
     options: {
       addHistory: boolean
-      renderChunks: boolean
       trackLive: boolean
     },
   ): void => {
@@ -491,26 +495,10 @@ export function createSessionChannel(deps: SessionChannelDeps): SessionChannel {
         if (options.trackLive) liveTokenRate.begin()
         startAssistantStep(event.data, event.time)
         break
-      case 'assistant/chunk': {
-        const chunk = event.data.chunk
-        if (options.trackLive) {
-          const output = chunk.type === 'text-delta' || chunk.type === 'reasoning-delta'
-            ? chunk.text
-            : chunk.type === 'tool-call-delta' ? chunk.argumentsDelta : undefined
-          if (output !== undefined) {
-            streamedChars += output.length
-            liveTokenRate.record(output, deps.now())
-            lastOutputAt = deps.now()
-          }
-          if (chunk.type === 'finish') liveTokenRate.end()
-        }
-        if (options.renderChunks && streaming !== undefined) {
-          attachStreaming()
-          streaming.update(event.data.chunk, event.time)
-          chat.markDirty(streaming)
-        }
+      case 'assistant/attempt':
+        clearStreaming()
+        if (options.trackLive) liveTokenRate.end()
         break
-      }
       case 'assistant/message':
         completedStreaming = undefined
         // A settled component stays attached but never absorbs a later message
@@ -683,21 +671,61 @@ export function createSessionChannel(deps: SessionChannelDeps): SessionChannel {
     return boundary
   }
 
-  /** The one step whose streamed chunks are still live in a running agent. */
-  const liveStep = (events: readonly SessionEvent[]): StepPosition | undefined => {
-    if (agent.status !== 'running') return undefined
-    let open: StepPosition | undefined
-    for (const event of events) {
-      if (event.type === 'step/start') open = { turn: event.data.turn, step: event.data.step }
-      else if (
-        event.type === 'step/end'
-        && open?.turn === event.data.turn
-        && open.step === event.data.step
-      ) open = undefined
-      else if (event.type === 'turn/end' && open?.turn === event.data.turn) open = undefined
-    }
-    return open
+  // 0.3 publishes transient frames separately from the durable message. Keep
+  // only this slot's open attempt while detached. The terminal event already
+  // contains the whole answer and must never be appended a second time.
+  let live: (StepPosition & {
+    id: LlmAttemptId
+    chunks: TimedStreamChunk[]
+    phase: TimingBucket
+    lastIndex: number
+  }) | undefined
+  let missedFrames = false
+  const paintChunk = ({ chunk, time }: TimedStreamChunk): void => {
+    if (streaming === undefined || streaming.isSettled()) return
+    attachStreaming()
+    streaming.update(chunk, time)
+    chat.markDirty(streaming)
   }
+  const disposeStream = ctx.on('agent/assistant-stream', ({ agent: source, frame }) => {
+    if (source !== agent) return
+    if (frame.type === 'start') {
+      live = { id: frame.attemptId, turn: frame.turn, step: frame.step, chunks: [], phase: 'ttft', lastIndex: -1 }
+      if (attached) {
+        if (streaming === undefined || streaming.isSettled()) startAssistantStep({ turn: live.turn, step: live.step }, deps.now())
+        liveTokenRate.begin()
+      }
+      return
+    }
+    if (live === undefined || live.id !== frame.attemptId) return
+    if (!attached) missedFrames = true
+    if (frame.type === 'end') {
+      live = undefined
+      if (attached) {
+        liveTokenRate.end()
+        if (frame.outcome.kind === 'abandoned') clearStreaming()
+        deps.requestRender()
+      }
+      return
+    }
+    if (frame.index <= live.lastIndex) return
+    live.lastIndex = frame.index
+    const { chunk, time } = frame
+    live.chunks.push({ chunk, time })
+    live.phase = streamPhase(chunk) ?? live.phase
+    if (!attached) return
+    const output = chunk.type === 'text-delta' || chunk.type === 'reasoning-delta'
+      ? chunk.text
+      : chunk.type === 'tool-call-delta' ? chunk.argumentsDelta : undefined
+    if (output !== undefined) {
+      streamedChars += output.length
+      liveTokenRate.record(output, deps.now())
+      lastOutputAt = deps.now()
+    }
+    if (chunk.type === 'finish') liveTokenRate.end()
+    paintChunk(frame)
+    deps.requestStatusRender()
+  })
 
   /**
    * Replay the human transcript from the append-only log. The conversation a
@@ -725,8 +753,7 @@ export function createSessionChannel(deps: SessionChannelDeps): SessionChannel {
     streaming = undefined
     todo.update([])
     const transcriptCalls = transcriptToolCallIds(agent.session)
-    const events = agent.session.events
-    const activeStep = liveStep(events)
+    const events = agent.session.snapshotEvents()
     const boundary = deps.toolsVisibility() === 'expanded' ? -1 : lastCompactCheckpointIndex(events)
     let foldedMessages = 0
     for (const [index, event] of events.entries()) {
@@ -751,17 +778,20 @@ export function createSessionChannel(deps: SessionChannelDeps): SessionChannel {
         continue
       }
       if (event.type === 'tool/call' && !transcriptCalls.has(event.data.callId)) continue
-      const renderChunks = event.type === 'assistant/chunk'
-        && activeStep?.turn === event.data.turn
-        && activeStep.step === event.data.step
-      renderEvent(event, { addHistory: populateHistory, renderChunks, trackLive: false })
+      renderEvent(event, { addHistory: populateHistory, trackLive: false })
     }
+    if (live !== undefined) {
+      if (streaming === undefined) startAssistantStep({ turn: live.turn, step: live.step })
+      for (const chunk of live.chunks) paintChunk(chunk)
+    }
+    missedFrames = false
     renderedEventCount = events.length
     if (requestFrame) deps.requestRender()
   }
 
   const syncTranscript = (populateHistory: boolean): boolean => {
-    if (renderedEventCount === agent.session.events.length) return false
+    if (!missedFrames && renderedEventCount === agent.session.seq) return false
+    tokens = sessionTokens(agent.session)
     rebuildTranscript(populateHistory, false)
     return true
   }
@@ -776,13 +806,13 @@ export function createSessionChannel(deps: SessionChannelDeps): SessionChannel {
     // Running keeps the steering placeholder; idle plan mode carries its own;
     // plain idle carries the queue hint or the example-commands hint.
     if (status === 'running') {
-      const turn = priorTurn ?? openTurn(agent.session.events)
+      const turn = priorTurn ?? openTurn(agent.session.snapshotEvents())
       runningStatus = {
         turn,
         startedAt: deps.now(),
         // Seed with the current phase (ttft before the first step opens) so the
         // fade-out always has a glyph, even for a turn that ends before a render.
-        lastGlyph: TIMING_BUCKET_GLYPHS[openStepPhase(agent.session.events) ?? 'ttft'],
+        lastGlyph: TIMING_BUCKET_GLYPHS[openStepPhase(agent.session.snapshotEvents()) ?? 'ttft'],
       }
       // The shared tick re-renders each frame so the fading prompt phase glyph
       // animates even before the first token, when no streaming component
@@ -834,7 +864,7 @@ export function createSessionChannel(deps: SessionChannelDeps): SessionChannel {
 
   const renderSessionEvent = (event: SessionEvent): void => {
     recordEventUsage(tokens, event)
-    renderedEventCount = agent.session.events.length
+    renderedEventCount = agent.session.seq
     if (event.type === 'turn/start' && runningStatus !== undefined) runningStatus.turn = event.data.turn
     // Docks re-derive from the log: the goal bar on goal changes, the queue
     // dock on inbox-affecting events; plan-mode switches re-derive the hint.
@@ -859,7 +889,7 @@ export function createSessionChannel(deps: SessionChannelDeps): SessionChannel {
       return
     }
     if (event.type === 'compaction/end' && compacting?.turn === event.data.turn) {
-      const fadeOutGlyph = runningPhaseGlyph(agent.session.events, false, true)
+      const fadeOutGlyph = runningPhaseGlyph(agent.session.snapshotEvents(), false, true)
       compacting = undefined
       if (event.data.error !== undefined) {
         deps.appendNotice(`Compaction failed: ${event.data.error}`, 'warning')
@@ -880,9 +910,8 @@ export function createSessionChannel(deps: SessionChannelDeps): SessionChannel {
       deps.requestRender()
       return
     }
-    renderEvent(event, { addHistory: false, renderChunks: true, trackLive: true })
-    if (event.type === 'assistant/chunk') deps.requestStatusRender()
-    else deps.requestRender()
+    renderEvent(event, { addHistory: false, trackLive: true })
+    deps.requestRender()
   }
 
   const settlePendingSteering = (id: MessageId): void => {
@@ -904,6 +933,8 @@ export function createSessionChannel(deps: SessionChannelDeps): SessionChannel {
     isRunning: () => runningStatus !== undefined,
     isCompacting: () => compacting !== undefined,
     liveTokenRate: () => liveTokenRate.rate(deps.now()),
+    livePhase: () => live?.phase,
+    disposeStream,
     runningStartedAt: () => runningStatus?.startedAt ?? compacting?.startedAt,
     compactingStartedAt: () => compacting?.startedAt,
     noteRenderedStatusGlyph: (glyph) => {
@@ -1017,7 +1048,7 @@ export function createSessionChannel(deps: SessionChannelDeps): SessionChannel {
     setStatus,
     refreshStatus: renderStatus,
     clearStatus,
-    hasCompactionCheckpoint: () => lastCompactCheckpointIndex(agent.session.events) >= 0,
+    hasCompactionCheckpoint: () => lastCompactCheckpointIndex(agent.session.snapshotEvents()) >= 0,
     addPendingSteering: (id) => {
       pendingSteering.add(id)
       renderStatus()

@@ -1,3 +1,5 @@
+import { SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session'
+import { createSession, testModel } from './session-fixture.ts'
 import { describe, expect, it, vi } from 'vitest'
 import { resolve } from 'node:path'
 import type { Terminal } from '@earendil-works/pi-tui'
@@ -122,12 +124,12 @@ async function assistantHarness(options: AssistantHarnessOptions = {}): Promise<
     config: { assistantCwd },
     beforeMount(_session, ctx) {
       ctx.provide('sessionPersistence', {
-        list: async () => (options.persistedIds ?? []).map(id => ({
-          version: 0,
+        list: async () => (options.persistedIds ?? []).map(id => ({ header: {
+          version: SESSION_FORMAT_VERSION, isSeeded: false,
           id,
           createdAt: 1,
           cwd: '/workspace',
-        })),
+        } })),
       } as never)
       ctx.agents.setFactory({
         async createAgent(_ownerCtx, createOptions) {
@@ -160,11 +162,11 @@ async function assistantHarness(options: AssistantHarnessOptions = {}): Promise<
           return { agent, dispose: async () => {} }
         },
       })
-      function mintAgent(id, agentOptions: AgentOptions = {}) {
+      async function mintAgent(id, agentOptions: AgentOptions = {}) {
         const followups: string[] = []
-        const session = ctx.sessions.create(id, { meta: { cwd: '/workspace' } })
+        const session = createSession(ctx, id, { meta: { cwd: '/workspace' } })
         const agent = {
-          id, options: agentOptions, session, status: 'idle', ctx,
+          id, options: agentOptions, session, model: testModel(session, agentOptions), status: 'idle', ctx,
           followup(message: UserMessage) {
             followups.push(message.content.filter(block => block.type === 'text').map(block => block.text).join(''))
           },
@@ -176,7 +178,7 @@ async function assistantHarness(options: AssistantHarnessOptions = {}): Promise<
           cancel() {},
           whenIdle: () => Promise.resolve(),
         } as unknown as Agent
-        ctx.agents.register(agent)
+        await ctx.agents.register(agent)
         created.push({ agent, followups })
         return { agent, followups }
       }

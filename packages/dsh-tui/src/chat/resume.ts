@@ -11,7 +11,8 @@ import { errorChain } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent, SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-persistence'
 import type {} from '@deepseek-ai/dsh-session-projection'
-import type { SessionProjectionCache } from '@deepseek-ai/dsh-session-projection-cache'
+import type {} from '@deepseek-ai/dsh-session-projection-cache'
+import type {} from '@deepseek-ai/dsh-session-data'
 import type {} from '@deepseek-ai/dsh-session-title'
 import type {
   SessionQueryEngine,
@@ -132,10 +133,10 @@ export function createResumeController(deps: ResumeControllerDeps): ResumeContro
    */
   const lastActivityAt = async (record: SessionRecord): Promise<number | undefined> => {
     const live = ctx.sessions.get(record.header.id)
-    if (live !== undefined) return live.events.at(-1)?.time
-    const location = ctx.get('sessionPersistence')?.locate(record.header)
-    if (location === undefined) return undefined
+    if (live !== undefined) return live.snapshotEvents().at(-1)?.time
     try {
+      const location = (await ctx.get('sessionPersistence')?.stat(record.header.id))?.location
+      if (location === undefined) return undefined
       return (await stat(location.path)).mtimeMs
     } catch {
       // Only a just-deleted or never-materialized artifact fails stat; the row falls back to created-at.
@@ -150,23 +151,23 @@ export function createResumeController(deps: ResumeControllerDeps): ResumeContro
    * back — so a store scanned once serves later scans without log reads.
    */
   const projectedTitle = async (
-    cache: SessionProjectionCache,
     record: SessionRecord,
     signal: AbortSignal,
   ): Promise<string | null | undefined> => {
     const live = ctx.sessions.get(record.header.id)
-    if (live !== undefined) return ctx.get('sessionProjections')?.snapshot(live).values.title
-    const cached = cache.cachedSnapshot(record.header)
+    const projections = ctx.sessionProjections
+    if (live !== undefined) return projections.getProjections(live, ['title']).values.title
+    const cached = projections.getProjectionsFromCache(record.header, ['title'])
     if (cached !== undefined && 'title' in cached.values) return cached.values.title
-    return (await cache.coldSnapshot(record.header.id, signal)).values.title
+    const data = await ctx.sessionData.open(record.header.id, { mode: 'read', signal })
+    return projections.getProjections(data, ['title']).values.title
   }
 
-  /** One per-record title resolution: a title (absent for untitled) or an isolated failure. */
   type TitleResolution = { title?: string; failure?: unknown }
 
   /**
    * Resolve every row's title without reading whole logs when the projection
-   * cache is mounted (live registry snapshot / checkpoint row / tail-only
+   * cache is mounted (live registry snapshot / checkpoint row / read-only
    * cold read, bounded by `resumeScanConcurrency`); a composition without
    * the cache falls back to one bounded raw-log title batch.
    */
@@ -196,7 +197,7 @@ export function createResumeController(deps: ResumeControllerDeps): ResumeContro
         cursor += 1
         const record = records[index] as SessionRecord
         try {
-          const value = await projectedTitle(cache, record, signal)
+          const value = await projectedTitle(record, signal)
           resolutions[index] = typeof value === 'string' ? { title: value } : {}
         } catch (failure: unknown) {
           resolutions[index] = { failure }

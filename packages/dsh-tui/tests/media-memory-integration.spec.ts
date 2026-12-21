@@ -1,3 +1,4 @@
+import { mountNativeTools } from './session-fixture.ts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { SessionId } from '@deepseek-ai/dsh-session'
@@ -24,6 +25,7 @@ const IMAGE_REF = {
 async function configureBase(ctx: Context): Promise<void> {
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRegistry)
+  mountNativeTools(ctx)
 }
 
 afterEach(() => {

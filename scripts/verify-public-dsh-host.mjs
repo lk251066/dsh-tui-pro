@@ -10,7 +10,7 @@ const testRoot = resolve(repoRoot, process.env.DSH_PUBLIC_SMOKE_ROOT ?? '.test-r
 const hostRoot = join(testRoot, 'host')
 const dshHome = join(testRoot, 'home')
 const profile = 'tui-public-smoke'
-const hostVersion = process.env.DSH_TEST_HOST_VERSION ?? '0.1.0-rc.8'
+const hostVersion = process.env.DSH_TEST_HOST_VERSION ?? packageManifest.engines.dsh
 if (!/^\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?$/.test(hostVersion)) {
   throw new Error('DSH_TEST_HOST_VERSION must be an exact numeric release or prerelease version')
 }
@@ -65,10 +65,12 @@ async function runChecked(command, args, options) {
 await rm(testRoot, { recursive: true, force: true })
 await mkdir(hostRoot, { recursive: true })
 const installArgs = ['install', '--frozen-lockfile', '--ignore-scripts']
-if (hostVersion === '0.1.0-rc.8') {
+const frozenHosts = new Map([['0.1.0-rc.8', 'rc8'], ['0.3.0-rc.4', 'dsh-0.3-rc4']])
+const frozen = frozenHosts.get(hostVersion)
+if (frozen !== undefined) {
   // The host's loose dependency ranges also admit incompatible Cordis loaders.
   for (const file of ['package.json', 'pnpm-workspace.yaml', 'pnpm-lock.yaml']) {
-    await copyFile(join(repoRoot, 'compat', 'rc8', file), join(hostRoot, file))
+    await copyFile(join(repoRoot, 'compat', frozen, file), join(hostRoot, file))
   }
 } else {
   await writeFile(join(hostRoot, 'package.json'), JSON.stringify({
@@ -98,6 +100,8 @@ console.log('Checking the assembled profile...')
 const dump = await dsh('--profile', profile, '--dump-config')
 const bundledPlugins = [
   '@deepseek-ai/dsh-attachment-local',
+  '@deepseek-ai/dsh-agent-loop',
+  '@deepseek-ai/dsh-session-data-persisted',
   '@deepseek-ai/dsh-session-projection-cache',
   '@deepseek-ai/dsh-session-reference',
   '@deepseek-ai/dsh-session-stats',
@@ -112,7 +116,8 @@ const bundledPlugins = [
   '@lk251066/dsh-tui',
 ]
 for (const plugin of bundledPlugins) {
-  if (!dump.includes(`name: '${plugin}'`)) throw new Error(`public-host config omitted bundle plugin ${plugin}`)
+  const count = dump.split(`name: '${plugin}'`).length - 1
+  if (count !== 1) throw new Error(`expected one ${plugin} in public-host config, found ${count}`)
 }
 if (dump.includes("name: '@deepseek-ai/dsh-memory'")) {
   throw new Error('public-host config still includes the unpublished memory plugin')

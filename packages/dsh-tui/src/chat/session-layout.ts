@@ -49,7 +49,7 @@ function formatAge(ageMs: number): string {
 }
 
 function titleOf(slot: TuiSessionSlot): string | undefined {
-  const titleEvent = slot.agent.session.events.findLast(event => event.type === 'session/title')
+  const titleEvent = slot.agent.session.snapshotEvents().findLast(event => event.type === 'session/title')
   if (titleEvent?.type === 'session/title') return displayText(titleEvent.data.title)
   return undefined
 }
@@ -61,11 +61,12 @@ function itemOf(
   persistedTitles: ReadonlyMap<SessionId, string>,
   workspace?: string,
 ): SessionListItem {
-  const events = slot.agent.session.events
+  const events = slot.agent.session.snapshotEvents()
   const lastActivityAt = events.at(-1)?.time ?? slot.agent.session.header.createdAt
   const item = {
     id: String(slot.sessionId),
-    title: titleOf(slot) ?? persistedTitles.get(slot.sessionId) ?? displayText(String(slot.sessionId)),
+    title: titleOf(slot) ?? persistedTitles.get(slot.sessionId)
+      ?? (slot.sessionId === ASSISTANT_SESSION_ID ? 'Assistant' : displayText(String(slot.sessionId))),
     status: slot.agent.status,
     lastActivityAgo: formatAge(Math.max(0, now - lastActivityAt)),
     isActive: slot.sessionId === activeId,

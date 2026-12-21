@@ -10,7 +10,7 @@ import { renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import type { ContentBlock, Message } from '@deepseek-ai/dsh-llm'
+import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { Session } from '@deepseek-ai/dsh-session'
 import { contextMeter, diagnosticMeter, formatDiagnosticCount, formatDiagnosticNumber, StaticDialog } from '../components/dialogs.ts'
 import type { Palette } from '../components/theme.ts'
@@ -270,9 +270,6 @@ function exportBlocks(content: readonly ContentBlock[]): string {
       else parts.push(block.text)
     } else if (block.type === 'tool-call') {
       parts.push(`\`\`\`json\n{"tool": "${block.name}", "arguments": ${block.arguments}}\n\`\`\``)
-    } else if (block.type === 'tool-result') {
-      const text = contentText(block.content).trim()
-      parts.push(text === '' ? '`(empty result)`' : `\`\`\`\n${text.slice(0, 2_000)}\n\`\`\``)
     } else if (block.type === 'image') {
       parts.push(`[image: ${block.attachment.attachmentId}]`)
     }
@@ -283,23 +280,25 @@ function exportBlocks(content: readonly ContentBlock[]): string {
 /** Render the whole session log as a markdown transcript. */
 export function exportMarkdown(session: Session): string {
   const lines: string[] = [`# ${String(session.id)} — transcript export`, '']
-  for (const event of session.events) {
-    const data = event.data as Record<string, unknown>
+  for (const event of session.snapshotEvents()) {
     switch (event.type) {
       case 'user/message': {
-        const message = data.message as Message | undefined
-        if (message === undefined) break
-        const source = data.source as { kind?: string } | undefined
-        lines.push(`## ${source?.kind === 'user' ? 'User' : `Context (${source?.kind ?? 'plugin'})`}`, '', exportBlocks(message.content), '')
+        const { source, content } = event.data
+        lines.push(`## ${source.kind === 'user' ? 'User' : `Context (${source.kind})`}`, '', exportBlocks(content), '')
         break
       }
-      case 'assistant/message': {
-        const message = data.message as Message | undefined
-        if (message !== undefined) lines.push('## Assistant', '', exportBlocks(message.content), '')
+      case 'assistant/message':
+        lines.push('## Assistant', '', exportBlocks(event.data.message.content), '')
+        break
+      case 'tool/result': {
+        const text = contentText(event.data.message.content).trim()
+        lines.push('## Tool result', '', text === '' ? '`(empty result)`' : `\`\`\`
+${text.slice(0, 2_000)}
+\`\`\``, '')
         break
       }
       case 'todo/write':
-        lines.push('**Todos**', '', ...(data.todos as Array<{ content: string; status: string }> ?? [])
+        lines.push('**Todos**', '', ...event.data.todos
           .map(todo => `- [${todo.status === 'completed' ? 'x' : ' '}] ${todo.content}`), '')
         break
       default:

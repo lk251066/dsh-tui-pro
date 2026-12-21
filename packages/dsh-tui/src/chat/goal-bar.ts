@@ -48,7 +48,7 @@ export function createGoalBar(deps: GoalBarDeps): GoalBarController {
   let overlay: TuiOverlaySession | undefined
 
   const state = (): GoalBarState | undefined => {
-    const folded = foldGoal(agent.session.events)
+    const folded = foldGoal(agent.session.snapshotEvents())
     const goal = folded.goal
     if (goal === undefined || goal === null) return undefined
     return {
@@ -77,7 +77,7 @@ export function createGoalBar(deps: GoalBarDeps): GoalBarController {
         return
       }
       void overlay?.close()
-      const folded = foldGoal(agent.session.events)
+      const folded = foldGoal(agent.session.snapshotEvents())
       const ref = folded.lastRef ?? folded.goal
       const toggle: GoalAction = current.phase === 'paused'
         ? { id: 'resume', label: 'Resume automatic rounds' }

@@ -74,6 +74,7 @@ INTERACTIONS = (
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     parser.add_argument("--capture", required=True)
+    parser.add_argument("--scenario", choices=["workbench", "record", "resume"], default="workbench")
     parser.add_argument("--cwd", required=True)
     parser.add_argument("--env", action="append", default=[])
     parser.add_argument("--columns", type=int, default=140)
@@ -118,6 +119,25 @@ def stop_child(pid: int) -> None:
 def main() -> int:
     args = parse_args()
     environment = child_environment(args.env)
+    markers = FRAME_MARKERS
+    actions = INTERACTIONS
+    if args.scenario == "record":
+        # Send a synthetic prompt only after the isolated local model is visible.
+        markers = (*markers, b"local-fixture")
+        actions = (
+            (0.1, b"Remember the test marker amber-713.\r"),
+            (b"offline-answer-713", b"/rename Local roundtrip\r"),
+            (0.4, b"/export record.md\r"),
+            (b"Exported to", b"/exit\r"),
+        )
+    elif args.scenario == "resume":
+        markers = (*markers, b"local-fixture", b"Local roundtrip", b"offline-answer-713")
+        actions = (
+            (0.1, b"/export restored.md\r"),
+            (b"Exported to", b"/fork\r"),
+            (b"Forked into", b"/export branch.md\r"),
+            (b"branch.md", b"/exit\r"),
+        )
     capture_path = Path(args.capture)
     capture_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -153,12 +173,12 @@ def main() -> int:
                             os.write(master_fd, response)
                             responded.add(query)
 
-            if next_interaction_at is None and all(marker in output for marker in FRAME_MARKERS):
+            if next_interaction_at is None and all(marker in output for marker in markers):
                 next_interaction_at = time.monotonic()
 
-            if next_interaction_at is not None and interaction_index < len(INTERACTIONS):
-                delay, payload = INTERACTIONS[interaction_index]
-                if time.monotonic() >= next_interaction_at + delay:
+            if next_interaction_at is not None and interaction_index < len(actions):
+                wait, payload = actions[interaction_index]
+                if (wait in output if isinstance(wait, bytes) else time.monotonic() >= next_interaction_at + wait):
                     os.write(master_fd, payload)
                     interaction_index += 1
                     next_interaction_at = time.monotonic()
@@ -174,16 +194,19 @@ def main() -> int:
             _, child_status = os.waitpid(pid, 0)
         os.close(master_fd)
 
-    missing = [marker.decode() for marker in FRAME_MARKERS if marker not in output]
+    missing = [marker.decode() for marker in markers if marker not in output]
     forbidden = [marker.decode() for marker in FORBIDDEN_MARKERS if marker in output]
     exit_code = os.waitstatus_to_exitcode(child_status)
+    if b"\x1b[?1049h" not in output or output.rfind(b"\x1b[?1049l") <= output.rfind(b"\x1b[?1049h"):
+        print("PTY did not restore the main screen", file=sys.stderr)
+        return 1
     if missing:
         print(f"PTY capture did not render: {', '.join(missing)}", file=sys.stderr)
         return 1
     if forbidden:
         print(f"PTY capture contains errors: {', '.join(forbidden)}", file=sys.stderr)
         return 1
-    if interaction_index != len(INTERACTIONS):
+    if interaction_index != len(actions):
         print("PTY interaction sequence did not finish", file=sys.stderr)
         return 1
     if exit_code != 0:

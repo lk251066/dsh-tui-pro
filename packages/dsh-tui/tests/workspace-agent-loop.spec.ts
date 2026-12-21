@@ -2,10 +2,8 @@ import { describe, expect, it, vi } from 'vitest'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { apply, inject, TUI_WORKSPACE_STARTUP_KEY } from '../src/workspace-agent-loop.ts'
 
-function config(cwd: string): never {
-  return {
-    agents: [{ id: 'main', cwd, provider: 'deepseek-official', model: 'deepseek-chat' }],
-  } as never
+function config(cwd: string) {
+  return { cwd }
 }
 
 function fixture(sessionIds: ReturnType<typeof SessionId>[]) {
@@ -29,7 +27,9 @@ function fixture(sessionIds: ReturnType<typeof SessionId>[]) {
   const resume = vi.fn(async ({ resumeSessionId }) => ({
     agent: { session: { id: resumeSessionId, header: { cwd } } },
   }))
+  const dispose = vi.fn(async () => {})
   const create = vi.fn(async ({ sessionId }) => ({
+    dispose,
     agent: { session: { id: sessionId, header: { cwd } } },
   }))
   const ctx = {
@@ -38,17 +38,17 @@ function fixture(sessionIds: ReturnType<typeof SessionId>[]) {
       resolveByPath: vi.fn(async () => workspace),
       create: vi.fn(async () => workspace),
     },
-    get: vi.fn(() => undefined),
-    plugin: vi.fn(async () => {}),
+    emit: vi.fn(),
+    agentDefaultModel: { currentSelection: () => ({ provider: 'deepseek-official', model: 'deepseek-flash' }) },
     agents: { resume, create },
     provide,
   }
-  return { cwd, workspace, attachSession, detachSession, resume, create, provide, ctx }
+  return { cwd, workspace, attachSession, detachSession, resume, create, provide, ctx, dispose }
 }
 
 describe('workspace agent loop', () => {
   it('declares every Cordis service it reads directly', () => {
-    expect(inject).toEqual(['workspaceRegistry', 'agents'])
+    expect(inject).toEqual(['workspaceRegistry', 'agents', 'agentLoop', 'agentDefaultModel'])
   })
 
   it('resumes the first manually ordered active session for the current directory', async () => {
@@ -80,6 +80,19 @@ describe('workspace agent loop', () => {
       sessionId: createdId,
       cwd: setup.cwd,
     })
+  })
+
+  it('uses the saved default model and rolls back an unattached agent', async () => {
+    const setup = fixture([])
+    const failure = new Error('cannot update workspace')
+    setup.attachSession.mockRejectedValueOnce(failure)
+    await expect(apply(setup.ctx as never, config(setup.cwd))).rejects.toBe(failure)
+    expect(setup.create).toHaveBeenCalledWith(expect.objectContaining({
+      agentOptions: { provider: 'deepseek-official', model: 'deepseek-flash' },
+    }))
+    expect(setup.dispose).toHaveBeenCalledOnce()
+    expect(setup.provide).not.toHaveBeenCalled()
+    expect(setup.ctx.emit).toHaveBeenCalledWith('tui/start-failed', expect.objectContaining({ error: failure }))
   })
 
   it('removes an assistant id left by an older workspace index before selection', async () => {

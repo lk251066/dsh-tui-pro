@@ -5,7 +5,7 @@
  * @module @deepseek-ai/dsh-tui/config
  */
 
-import z from 'schemastery'
+import z from '@deepseek-ai/schemastery'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import {

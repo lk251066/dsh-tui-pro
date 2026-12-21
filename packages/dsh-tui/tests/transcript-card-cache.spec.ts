@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
-import { createToolResultMessage, CallId } from '@deepseek-ai/dsh-llm'
+import { createToolResultMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { ContextCardComponent, ToolCardComponent } from '../src/components/transcript.ts'
 import { TOOL_SETTLED } from '../src/components/figures.ts'
 import { parseArguments } from '../src/components/content.ts'
@@ -16,7 +16,7 @@ function toolCard(): ToolCardComponent {
 
 function toolResult(text: string): Extract<SessionEvent, { type: 'tool/result' }>['data'] {
   const message = createToolResultMessage({
-    callId: CallId('call-1'),
+    callId: ToolCallId('call-1'),
     content: [{ type: 'text', text }],
     isError: false,
   })

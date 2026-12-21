@@ -4,7 +4,7 @@
  * @module @deepseek-ai/dsh-tui/chat/tokens
  */
 
-import type { TokenUsage } from '@deepseek-ai/dsh-llm'
+import { lastAssistantStreamChunk, type TokenUsage } from '@deepseek-ai/dsh-llm'
 import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
 
 /**
@@ -50,11 +50,11 @@ export function recordTokenUsage(totals: SessionTokenTotals, turn: number, step:
  * @param event - Session event; ignored when it carries no usage.
  */
 export function recordEventUsage(totals: SessionTokenTotals, event: SessionEvent): void {
-  if (event.type === 'assistant/chunk' && event.data.chunk.type === 'usage') {
-    recordTokenUsage(totals, event.data.turn, event.data.step, event.data.chunk.usage)
-  } else if (event.type === 'assistant/message' && event.data.usage !== undefined) {
-    recordTokenUsage(totals, event.data.turn, event.data.step, event.data.usage)
-  }
+  if (event.type !== 'assistant/message' && event.type !== 'assistant/attempt') return
+  const { turn, step, stream } = event.data
+  const usage = (event.type === 'assistant/message' ? event.data.usage : undefined)
+    ?? lastAssistantStreamChunk(stream, 'usage')?.usage
+  if (usage !== undefined) recordTokenUsage(totals, turn, step, usage)
 }
 
 /**
@@ -77,7 +77,7 @@ export function cacheHitRate(totals: SessionTokenTotals): number | undefined {
  */
 export function sessionTokens(session: Session): SessionTokenTotals {
   const totals: SessionTokenTotals = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, byStep: new Map() }
-  for (const event of session.events) {
+  for (const event of session.snapshotEvents()) {
     recordEventUsage(totals, event)
   }
   return totals

@@ -9,7 +9,7 @@
 import { randomUUID } from 'node:crypto'
 import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
 import { errorChain } from '@deepseek-ai/dsh-llm'
-import { SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
+import { SessionId, SessionLogOffset, type SessionEvent } from '@deepseek-ai/dsh-session'
 import { contentText } from '../components/content.ts'
 import { RewindDialog, type RewindPoint } from '../components/rewind-dialog.ts'
 import type { ChannelNotice, ChatChannelDeps } from './channel.ts'
@@ -83,7 +83,7 @@ export function createRewindController(deps: RewindControllerDeps): RewindContro
         deps.appendNotice('The assistant conversation cannot be rewound. Use /fork to create a project branch.', 'warning')
         return
       }
-      const points = rewindPoints(deps.agent.session.events)
+      const points = rewindPoints(deps.agent.session.snapshotEvents())
       if (points.length === 0) {
         deps.appendNotice('No completed user turn is available to rewind.', 'warning')
         return
@@ -100,12 +100,17 @@ export function createRewindController(deps: RewindControllerDeps): RewindContro
               const sessionId = SessionId(`session-${randomUUID()}`)
               const handle = await deps.ctx.agents.create({
                 sessionId,
-                seed: source.events.slice(0, point.cut),
+                agentOptions: deps.agent.options,
+                seed: await source.readEvents(SessionLogOffset(0), SessionLogOffset(point.cut)),
                 meta: {
                   cwd: source.header.cwd ?? process.cwd(),
                   parentSession: source.id,
-                  seedLength: point.cut,
+                  isSeeded: point.cut > 0,
                 },
+                ...(point.cut === 0 ? {} : {
+                  inheritedEventCount: SessionLogOffset(point.cut),
+                  parentSource: { sessionId: source.id, endSeq: SessionLogOffset(point.cut) },
+                }),
               })
               await deps.activate(handle, point.prompt, source.id)
             }

@@ -1,3 +1,4 @@
+import { createSession } from './session-fixture.ts'
 import { describe, expect, it, vi } from 'vitest'
 import type { Terminal } from '@earendil-works/pi-tui'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -172,8 +173,8 @@ describe('approval overlay', () => {
 
   it('handles a nested subagent ask and sends feedback to that subagent', async () => {
     const result = await setup()
-    const childSession = result.ctx.sessions.create(SessionId('approval-child'))
-    const grandchildSession = result.ctx.sessions.create(SessionId('approval-grandchild'))
+    const childSession = createSession(result.ctx, SessionId('approval-child'))
+    const grandchildSession = createSession(result.ctx, SessionId('approval-grandchild'))
     const child = { ...result.agent, id: childSession.id, session: childSession } as Agent
     const steer = vi.fn(result.agent.steer.bind(result.agent))
     const followup = vi.fn(result.agent.followup.bind(result.agent))
@@ -185,11 +186,11 @@ describe('approval overlay', () => {
       steer,
       followup,
     } as Agent
-    const disposeChild = result.ctx.agents.register(child)
-    const disposeGrandchild = result.ctx.agents.register(grandchild)
-    vi.spyOn(result.ctx.agents, 'isOwnedBy').mockImplementation((id, owner) =>
-      (id === child.id && owner === result.agent)
-      || (id === grandchild.id && owner === child))
+    const disposeChild = await result.ctx.agents.register(child)
+    const disposeGrandchild = await result.ctx.agents.register(grandchild)
+    result.ctx.provide('subagents', {
+      rootOf: (agent: Agent) => agent === child || agent === grandchild ? result.agent : agent,
+    } as never)
     try {
       const outcome = ask(result, { agent: grandchild })
       await tick()

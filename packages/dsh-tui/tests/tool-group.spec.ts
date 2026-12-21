@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { Terminal } from '@earendil-works/pi-tui'
-import { CallId, createToolResultMessage } from '@deepseek-ai/dsh-llm'
+import { ToolCallId, createToolResultMessage } from '@deepseek-ai/dsh-llm'
 import type { Session } from '@deepseek-ai/dsh-session'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import { CollapsedToolGroupComponent, ToolCardComponent } from '../src/components/transcript.ts'
@@ -31,7 +31,7 @@ function settle(target: ToolCardComponent, text = 'output line'): void {
     turn: 1,
     step: 1,
     message: createToolResultMessage({
-      callId: CallId(`group-call-${nextResultId++}`),
+      callId: ToolCallId(`group-call-${nextResultId++}`),
       content: [{ type: 'text', text }],
       isError: false,
     }),

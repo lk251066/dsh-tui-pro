@@ -68,7 +68,7 @@ describe('insight commands', () => {
     const directory = await mkdtemp(join(tmpdir(), 'dsh-tui-export-'))
     const outputPath = join(directory, 'chosen.md')
     try {
-      expect(writeExport(directory, { id: 'export-test', events: [] } as never, outputPath)).toBe(outputPath)
+      expect(writeExport(directory, { id: 'export-test', snapshotEvents: () => [] } as never, outputPath)).toBe(outputPath)
       expect(await readFile(outputPath, 'utf8')).toBe('# export-test — transcript export\n\n')
     } finally {
       await rm(directory, { recursive: true, force: true })

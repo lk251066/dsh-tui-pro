@@ -1,35 +1,72 @@
-terminal 96x24 buffer=normal length=24 base=0 viewport=0
+terminal 96x24 buffer=alternate length=24 base=0 viewport=0
 lifecycle started=1 stopped=0 progress=inactive
 title "DSH session reference"
-cursor hidden column=7 viewportRow=14 bufferRow=14
+cursor hidden column=6 viewportRow=21 bufferRow=21
 buffer
-0| " DEEPSEEK HARNESS"
-  style 1-8 fg=bright-magenta bold
-  style 10-16 bold
-1| " Session reference snapshot."
-  style 1-27 dim
-2| " target-session"
-  style 1-14 dim
-3| <blank>
-4| "You                                                                                             "
-  style 0-2 fg=bright-magenta bold underline
-5| "Use @Source session                                                                             "
-6| <blank>
-7| "Referenced sessions · Source session (source-session)                                           "
-  style 0-52 dim
-8| <blank>
-9| "Assistant                                                                                       "
-  style 0-8 fg=bright-magenta bold underline
-10| "Combined reference request accepted.                                                            "
-11| "Model wait 0.0s · Completed 2026-07-21 12:30:00                                                 "
-  style 0-46 dim
-12| <blank>
-13| "/workspace/project  mock  ↑0 ↓0"
-  style 0-17 fg=bright-magenta bold
-  style 20-23 dim
-  style 26-30 dim
-14| " dsh ◍                                                                                          "
-  style 1-3 fg=bright-magenta bold
-  style 5-6 dim
-  style 7-7 inverse
-15-23| <blank>
+0| "                                                              │ Assistant                       "
+  style 62-62 dim
+  style 63-72 bold
+1| " Referenced sessions · Source session (source-session)        │──────────────────────────────── "
+  style 1-53 dim
+  style 62-94 dim
+2| "                                                              │ · Assistant                     "
+  style 62-62 dim
+  style 64-64 dim
+3| "                                                              │                                 "
+  style 62-62 dim
+4| " ❯ Use @Source session                                        │ Active sessions · 1             "
+  style 1-1 fg=cyan bg=bright-black bold
+  style 2-61 bg=bright-black
+  style 62-62 dim
+  style 63-82 bold
+5| "                                                              │──────────────────────────────── "
+  style 62-94 dim
+6| " ✦ Combined reference request accepted.                       │ ○ target-session            now "
+  style 1-1 fg=bright-blue bold
+  style 62-62 dim
+  style 64-64 dim
+  style 66-79 fg=bright-magenta
+  style 92-94 dim
+7| "                                                              │                                 "
+  style 62-62 dim
+8| "                                                              │                                 "
+  style 62-62 dim
+9| "                                                              │                                 "
+  style 62-62 dim
+10| "                                                              │                                 "
+  style 62-62 dim
+11| "                                                              │                                 "
+  style 62-62 dim
+12| "                                                              │                                 "
+  style 62-62 dim
+13| "                                                              │                                 "
+  style 62-62 dim
+14| "                                                              │                                 "
+  style 62-62 dim
+15| "                                                              │                                 "
+  style 62-62 dim
+16| "                                                              │                                 "
+  style 62-62 dim
+17| "                                                              │ Status                          "
+  style 62-62 dim
+  style 63-69 bold
+18| "                                                              │──────────────────────────────── "
+  style 62-94 dim
+19| "                                                              │ ○ Idle · plan off               "
+  style 62-62 dim
+  style 64-64 dim
+  style 70-80 dim
+20| " ╭───────────────────────────────────────────────────────────╮│ Tokens ↑0 ↓0                    "
+  style 1-62 dim
+  style 64-69 dim
+21| " │  ◍ type / for commands, @ for files                       ││ Perm unavailable                "
+  style 1-1 dim
+  style 4-37 dim
+  style 61-62 dim
+  style 64-67 dim
+  style 69-79 dim
+22| " ╰───────────────────────────────────────────────────────────╯│                                 "
+  style 1-62 dim
+23| " /workspace/project  mock                                     │                                 "
+  style 1-18 dim
+  style 62-62 dim

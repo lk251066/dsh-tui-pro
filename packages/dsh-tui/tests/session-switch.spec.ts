@@ -1,3 +1,5 @@
+import { SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session'
+import { createSession, prepareSession, testModel } from './session-fixture.ts'
 import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -9,6 +11,7 @@ import { ReasoningEffortId, type UserMessage } from '@deepseek-ai/dsh-llm'
 import { SessionId, type SessionEvent, type SessionHeader } from '@deepseek-ai/dsh-session'
 import {
   appendUser,
+  emitChunk,
   createTuiTestHarness,
   disposeTuiTestHarness,
   type TuiHarness,
@@ -148,11 +151,12 @@ async function switchHarness(cwd = '/workspace', options: SwitchHarnessOptions =
   })
   harness.ctx.agents.setFactory({
     async createAgent(_ownerCtx, options) {
-      const session = harness.ctx.sessions.create(options.sessionId, { seed: options.seed, meta: options.meta })
+      const session = createSession(harness.ctx, options.sessionId, { seed: options.seed, meta: options.meta, inheritedEventCount: options.inheritedEventCount })
       const followups: string[] = []
       const agent = {
         id: options.sessionId,
         options: { provider: 'beta', model: 'b1' },
+        model: testModel(session, { provider: 'beta', model: 'b1' }),
         session,
         status: 'idle',
         ctx: harness.ctx,
@@ -169,7 +173,7 @@ async function switchHarness(cwd = '/workspace', options: SwitchHarnessOptions =
         cancel() {},
         whenIdle: () => Promise.resolve(),
       } as unknown as Agent
-      const disposeAgent = harness.ctx.agents.register(agent)
+      const disposeAgent = await harness.ctx.agents.register(agent)
       const record: CreatedAgentRecord = {
         agent,
         followups,
@@ -191,16 +195,17 @@ async function switchHarness(cwd = '/workspace', options: SwitchHarnessOptions =
       const persistence = harness.ctx.get('sessionPersistence')
       if (persistence === undefined) throw new Error('session persistence is not mounted')
       const prepared = await persistence.load(options.resumeSessionId)
-      const session = harness.ctx.sessions.prepare(options.resumeSessionId, {
+      const session = prepareSession(harness.ctx, options.resumeSessionId, {
         seed: prepared.events,
         meta: prepared.meta,
-      })
+      }, 'restore')
       const disposeSession = harness.ctx.sessions.enter(session)
       harness.ctx.sessions.announce(session)
       const followups: string[] = []
       const agent = {
         id: options.resumeSessionId,
         options: { provider: 'beta', model: 'b1' },
+        model: testModel(session, { provider: 'beta', model: 'b1' }),
         session,
         status: 'idle',
         ctx: harness.ctx,
@@ -218,7 +223,7 @@ async function switchHarness(cwd = '/workspace', options: SwitchHarnessOptions =
         whenIdle: () => Promise.resolve(),
       } as unknown as Agent
       mutateResumedAgent?.(agent, resumed.length + 1)
-      const disposeAgent = harness.ctx.agents.register(agent)
+      const disposeAgent = await harness.ctx.agents.register(agent)
       const record = {
         agent,
         followups,
@@ -357,7 +362,7 @@ describe('multi-session switching (/new, /sessions)', () => {
       await tick()
 
       expect(created).toHaveLength(1)
-      expect(created[0]?.agent.session.events.some(event =>
+      expect(created[0]?.agent.session.snapshotEvents().some(event =>
         event.type === 'user/message'
         && event.data.source.kind === 'user'
         && event.data.content.some(block => block.type === 'text' && block.text.includes('second request')),
@@ -855,7 +860,7 @@ describe('multi-session switching (/new, /sessions)', () => {
       created[0]!.agent.status = 'running'
       secondSession!.append('turn/start', { turn: 1, trigger: { kind: 'message', source: { kind: 'user' } } })
       secondSession!.append('step/start', { turn: 1, step: 1 })
-      secondSession!.append('assistant/chunk', {
+      emitChunk(created[0]!.agent, {
         turn: 1,
         step: 1,
         chunk: { type: 'text-delta', index: 0, text: 'streamed while away' },
@@ -950,7 +955,7 @@ describe('multi-session switching (/new, /sessions)', () => {
   it('loads a persisted title for a stopped active session during startup', async () => {
     const stoppedId = SessionId('stopped-project-session')
     const header: SessionHeader = {
-      version: 0,
+      version: SESSION_FORMAT_VERSION, isSeeded: false,
       id: stoppedId,
       createdAt: 1,
       cwd: '/workspace',
@@ -987,7 +992,7 @@ describe('multi-session switching (/new, /sessions)', () => {
 
   it('retries stopped-session titles while the query service finishes mounting', async () => {
     const stoppedId = SessionId('late-query-title')
-    const target: SessionHeader = { version: 0, id: stoppedId, createdAt: 1, cwd: '/workspace' }
+    const target: SessionHeader = { version: SESSION_FORMAT_VERSION, isSeeded: false, id: stoppedId, createdAt: 1, cwd: '/workspace' }
     const titleEvent: SessionEvent = {
       type: 'session/title',
       seq: 0,
@@ -1025,7 +1030,7 @@ describe('multi-session switching (/new, /sessions)', () => {
 
   it('cold-reads the offline assistant row instead of pinning the fallback label', async () => {
     const assistantHeader: SessionHeader = {
-      version: 0,
+      version: SESSION_FORMAT_VERSION, isSeeded: false,
       id: ASSISTANT_SESSION_ID,
       createdAt: 1,
       cwd: '/workspace',
@@ -1054,7 +1059,7 @@ describe('multi-session switching (/new, /sessions)', () => {
 
   it('retries a stopped session whose title read returns nothing until the title lands', async () => {
     const stoppedId = SessionId('eventually-titled')
-    const target: SessionHeader = { version: 0, id: stoppedId, createdAt: 1, cwd: '/workspace' }
+    const target: SessionHeader = { version: SESSION_FORMAT_VERSION, isSeeded: false, id: stoppedId, createdAt: 1, cwd: '/workspace' }
     let title: { readonly title: string } | undefined
     const terminal = new RecordingTerminal()
     const harness = await createTuiTestHarness(terminal, vi.fn(), {
@@ -1091,7 +1096,7 @@ describe('multi-session switching (/new, /sessions)', () => {
 
   it('cancels a pending stopped-title retry when the TUI is disposed', async () => {
     const stoppedId = SessionId('disposed-title-retry')
-    const target: SessionHeader = { version: 0, id: stoppedId, createdAt: 1, cwd: '/workspace' }
+    const target: SessionHeader = { version: SESSION_FORMAT_VERSION, isSeeded: false, id: stoppedId, createdAt: 1, cwd: '/workspace' }
     const terminal = new RecordingTerminal()
     const harness = await createTuiTestHarness(terminal, vi.fn(), {
       mountSessionQuery: false,
@@ -1112,7 +1117,7 @@ describe('multi-session switching (/new, /sessions)', () => {
 
   it('resumes and switches to a stopped session in the startup workspace', async () => {
     const target: SessionHeader = {
-      version: 0,
+      version: SESSION_FORMAT_VERSION, isSeeded: false,
       id: SessionId('stopped-same-workspace'),
       createdAt: 1,
       cwd: '/workspace',
@@ -1148,7 +1153,7 @@ describe('multi-session switching (/new, /sessions)', () => {
 
   it('opens an assistant selected from history through its scoped setup path', async () => {
     const target: SessionHeader = {
-      version: 0,
+      version: SESSION_FORMAT_VERSION, isSeeded: false,
       id: ASSISTANT_SESSION_ID,
       createdAt: 1,
       cwd: '/workspace',
@@ -1173,7 +1178,7 @@ describe('multi-session switching (/new, /sessions)', () => {
 
   it('disposes a resumed agent when workspace attachment fails and permits retry', async () => {
     const target: SessionHeader = {
-      version: 0,
+      version: SESSION_FORMAT_VERSION, isSeeded: false,
       id: SessionId('retry-after-attachment-failure'),
       createdAt: 1,
       cwd: '/workspace',
@@ -1213,7 +1218,7 @@ describe('multi-session switching (/new, /sessions)', () => {
 
   it('disposes a resumed agent when UI adoption fails and permits retry', async () => {
     const target: SessionHeader = {
-      version: 0,
+      version: SESSION_FORMAT_VERSION, isSeeded: false,
       id: SessionId('retry-after-adoption-failure'),
       createdAt: 1,
       cwd: '/workspace',
@@ -1248,7 +1253,7 @@ describe('multi-session switching (/new, /sessions)', () => {
 
   it('keeps the current session usable when same-workspace resume fails', async () => {
     const target: SessionHeader = {
-      version: 0,
+      version: SESSION_FORMAT_VERSION, isSeeded: false,
       id: SessionId('broken-stopped-session'),
       createdAt: 1,
       cwd: '/workspace',
@@ -1275,7 +1280,7 @@ describe('multi-session switching (/new, /sessions)', () => {
 
   it('resumes a stopped session from another project in the current process', async () => {
     const target: SessionHeader = {
-      version: 0,
+      version: SESSION_FORMAT_VERSION, isSeeded: false,
       id: SessionId('stopped-other-workspace'),
       createdAt: 1,
       cwd: '/other-project',
@@ -1302,7 +1307,7 @@ describe('multi-session switching (/new, /sessions)', () => {
 
   it('falls back to host handoff when cross-workspace in-process resume fails', async () => {
     const target: SessionHeader = {
-      version: 0,
+      version: SESSION_FORMAT_VERSION, isSeeded: false,
       id: SessionId('handoff-other-workspace'),
       createdAt: 1,
       cwd: '/other-project',
@@ -1330,7 +1335,7 @@ describe('multi-session switching (/new, /sessions)', () => {
 
   it('refuses host handoff while a background session is running', async () => {
     const target: SessionHeader = {
-      version: 0,
+      version: SESSION_FORMAT_VERSION, isSeeded: false,
       id: SessionId('handoff-blocked-by-background'),
       createdAt: 1,
       cwd: '/other-project',
@@ -1367,7 +1372,7 @@ describe('multi-session switching (/new, /sessions)', () => {
 
   it('flushes every live session before host handoff', async () => {
     const target: SessionHeader = {
-      version: 0,
+      version: SESSION_FORMAT_VERSION, isSeeded: false,
       id: SessionId('handoff-flushes-live-sessions'),
       createdAt: 1,
       cwd: '/other-project',

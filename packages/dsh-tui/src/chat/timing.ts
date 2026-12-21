@@ -6,6 +6,7 @@
  * @module @deepseek-ai/dsh-tui/chat/timing
  */
 
+import { expandAssistantStream, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type { Palette } from '../components/theme.ts'
 
@@ -117,17 +118,22 @@ function enterTimingBucket(state: TimingState, bucket: TimingBucket | undefined,
   if (bucket !== undefined) state.active = { bucket, since: at }
 }
 
+/** Shared phase rules for live frames and the committed replay. */
+export function streamPhase(chunk: StreamChunk): TimingBucket | undefined {
+  if (chunk.type === 'reasoning-delta' || (chunk.type === 'block-start' && chunk.blockType === 'reasoning')) return 'thinking'
+  if (chunk.type === 'text-delta' || (chunk.type === 'block-start' && chunk.blockType === 'text')) return 'responding'
+  return undefined
+}
+
 function advanceStepTiming(
   state: TimingState,
-  event: Extract<SessionEvent, { type: 'assistant/chunk' | 'tool/call' | 'step/end' }>,
+  event: Extract<SessionEvent, { type: 'assistant/message' | 'assistant/attempt' | 'tool/call' | 'step/end' }>,
 ): void {
-  if (event.type === 'assistant/chunk') {
-    const chunk = event.data.chunk
-    if (state.active?.bucket === 'ttft') enterTimingBucket(state, undefined, event.time)
-    if (chunk.type === 'reasoning-delta' || (chunk.type === 'block-start' && chunk.blockType === 'reasoning')) {
-      enterTimingBucket(state, 'thinking', event.time)
-    } else if (chunk.type === 'text-delta' || (chunk.type === 'block-start' && chunk.blockType === 'text')) {
-      enterTimingBucket(state, 'responding', event.time)
+  if (event.type === 'assistant/message' || event.type === 'assistant/attempt') {
+    for (const { chunk, time } of expandAssistantStream(event.data.stream)) {
+      if (state.active?.bucket === 'ttft') enterTimingBucket(state, undefined, time)
+      const phase = streamPhase(chunk)
+      if (phase !== undefined) enterTimingBucket(state, phase, time)
     }
   } else if (event.type === 'tool/call') {
     enterTimingBucket(state, 'tools', event.time)
@@ -185,7 +191,7 @@ export class StepTimingTracker {
       if (event.type === 'step/start') {
         const key = stepKey(event.data)
         if (!this.steps.has(key)) this.steps.set(key, { ...timingState(event.time), closed: false })
-      } else if (event.type === 'assistant/chunk' || event.type === 'tool/call' || event.type === 'step/end') {
+      } else if (event.type === 'assistant/message' || event.type === 'assistant/attempt' || event.type === 'tool/call' || event.type === 'step/end') {
         const state = this.steps.get(stepKey(event.data))
         if (state !== undefined && !state.closed) {
           advanceStepTiming(state, event)
@@ -251,7 +257,7 @@ export function openStepPhase(events: readonly SessionEvent[]): TimingBucket | u
   const state = timingState(start.time)
   for (let index = startIndex + 1; index < events.length; index += 1) {
     const event = events[index] as SessionEvent
-    if ((event.type === 'assistant/chunk' || event.type === 'tool/call' || event.type === 'step/end')
+    if ((event.type === 'assistant/message' || event.type === 'assistant/attempt' || event.type === 'tool/call' || event.type === 'step/end')
       && sameStep(event, position)) {
       advanceStepTiming(state, event)
     }
@@ -273,9 +279,10 @@ export function runningPhaseGlyph(
   events: readonly SessionEvent[],
   running: boolean,
   compacting: boolean,
+  livePhase?: TimingBucket,
 ): string | undefined {
   if (running) {
-    const bucket = openStepPhase(events) ?? 'ttft'
+    const bucket = livePhase ?? openStepPhase(events) ?? 'ttft'
     return TIMING_BUCKET_GLYPHS[bucket]
   }
   return compacting ? COMPACTING_GLYPH : undefined

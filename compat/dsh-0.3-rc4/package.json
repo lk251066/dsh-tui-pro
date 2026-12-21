@@ -1,0 +1,7 @@
+{
+  "name": "dsh-tui-pro-host-03",
+  "private": true,
+  "dependencies": {
+    "@deepseek-ai/dsh": "0.3.0-rc.4"
+  }
+}

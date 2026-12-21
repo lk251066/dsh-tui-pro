@@ -18,7 +18,9 @@ import {
 } from '@earendil-works/pi-tui'
 import { diffLines as compareLines, diffWordsWithSpace as compareWords } from 'diff'
 import type { ContentBlock, StreamChunk } from '@deepseek-ai/dsh-llm'
-import type { JsonValue, SessionEvent, TodoItem } from '@deepseek-ai/dsh-session'
+import type { SessionEvent } from '@deepseek-ai/dsh-session'
+import type { JsonValue } from '@deepseek-ai/dsh-util-values'
+import type { TodoItem } from '@deepseek-ai/dsh-tool-todo'
 import type {
   TerminalCallView,
   ToolCallView,
@@ -984,7 +986,7 @@ export class ToolCardComponent extends CachedCardComponent {
     this.endedAt = endedAt
     this.spinnerFrame = undefined
     this.dropLines()
-    const result = event.message.content[0]
+    const result = event.message
     this.result = {
       content: [...result.content],
       isError: result.isError === true,

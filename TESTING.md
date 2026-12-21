@@ -2,16 +2,17 @@
 
 ## Host compatibility and upgrade checks
 
-Run `pnpm run pack:artifact` before `pnpm run verify:public-host`. The default host uses the frozen `compat/rc8` installation. Unlocked installs can resolve Cordis 4.2.1 and fail to load the HMR service. To test a specific future host, set `DSH_TEST_HOST_VERSION` to its exact version for the smoke command. The disposable test home is inside the repository. Never point it at a real profile.
+Run `pnpm run pack:artifact`, `bash scripts/verify-packed-artifact.sh` and `pnpm run verify:public-host`. The host defaults to the package's exact `engines.dsh` version and uses the frozen `compat/dsh-0.3-rc4` tree. Set `DSH_TEST_HOST_VERSION` to probe a specific future release. The disposable home lives in `.test-results/public-dsh-smoke`. This directory is reset on each smoke run.
 
-| Host | Plugin | Observed result on Windows |
+| Host | Plugin | Scope |
 | --- | --- | --- |
-| 0.1.0-rc.8 | 1.8.3 | Profile installation, plugin resolution, config dump and non-interactive load passed |
-| 0.3.0-rc.4 | 1.8.3 | Host rejected the plugin at installation due to incompatible peer requirements |
+| 0.3.0-rc.4 | 2.0.0-rc.1 | Current source, clean profile and terminal workbench |
+| 0.1.0-rc.8 | 1.8.3 | Legacy frozen profile in `compat/rc8` |
+| 0.3.0-rc.4 | 1.8.3 | Incompatible peer requirements |
 
-For the next migration, compare the host package interfaces and update the affected call sites together. Require the smoke test, a real PTY session and a disposable profile resume test before advertising a new version. Keep version checks enabled.
+On Linux run `bash scripts/verify-interactive-pty.sh` followed by `bash scripts/verify-session-roundtrip.sh`. The second check disables remote model routes with a temporary patch, then drives a synthetic streaming answer through the host agent loop. Two independent terminal processes must show the saved conversation, export identical transcripts and produce a fork with the same turn and a new ID. This covers fresh 0.3 storage. It does not exercise a paid provider or migration of private 0.1 sessions.
 
-The Linux clipboard regression uses an injected command runner. For desktop acceptance paste an image on an X11-only session with both helpers installed, then on Wayland with XWayland enabled. Verify that an empty Wayland clipboard does not read an unrelated X11 clipboard.
+For clipboard acceptance use an isolated X11 display and a Wayland compositor. Copy a known PNG with `xclip` and `wl-copy` respectively. Read each back through `readClipboardImage` and compare all bytes. A Wayland clipboard without a supported image must never fall back to an unrelated X11 selection.
 
 `@lk251066/dsh-tui` is a Cordis plugin and dsh profile bundle. Verification must cover the source tree, packed npm artifact, dsh profile composition, and interactive terminal behavior.
 
@@ -311,7 +312,7 @@ Verify that installation adds the package to the profile dependencies and `dsh.p
 
 The TUI's Service Definition packages remain peers supplied by the dsh host. Plugins named directly by `cordis.patch.yml` are package dependencies so profile installation does not rely on the host's incidental transitive dependency tree. Treat a real launcher load as the final resolution check.
 
-`pnpm run verify:public-host` automates this flow with public `@deepseek-ai/dsh@0.1.0-rc.8`. It requires the current tarball in `packages/`, creates an isolated host and `DSH_HOME`, verifies `add`, `why`, and `--dump-config`, and requires the non-interactive launch to stop only at the TTY check without a module-resolution error.
+`pnpm run verify:public-host` automates this flow with public `@deepseek-ai/dsh@0.3.0-rc.4`. It requires the current tarball in `packages/`, creates an isolated host and `DSH_HOME`, verifies `add`, `why`, and `--dump-config`, and requires the non-interactive launch to stop only at the TTY check without a module-resolution error.
 
 ## Interactive behavior
 
