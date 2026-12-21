@@ -14,19 +14,19 @@
 
 ## 快速开始
 
-**源码预览版 2.0.0-rc.1** 适配 `@deepseek-ai/dsh@0.3.0-rc.4`。上面的 npm 徽章显示已发布的版本。试用预览版请先克隆仓库，准备 Node.js `^24.22.3 || >=26.13.1` 和 pnpm 11.7.0，然后在仓库根目录执行以下命令。
+**候选版 2.0.0-rc.1** 适配 `@deepseek-ai/dsh@0.3.0-rc.4`。npm 的 `next` 用于候选版，`latest` 保留给稳定版。请准备 Node.js `^24.22.3 || >=26.13.1` 和 pnpm 11.7.0，在仓库根目录执行下列命令。
 
 安装和启动前请将 `DSH_HOME` 指向单独的目录。同一目录下的不同配置会共享会话存储。请备份旧目录，在副本上确认迁移结果后再处理原始数据。需要真实对话时，在仓库外配置 `DEEPSEEK_API_KEY`。
 
 ```bash
-pnpm install --frozen-lockfile
-pnpm run pack:artifact
 pnpm --dir compat/dsh-0.3-rc4 install --frozen-lockfile --ignore-scripts
-node compat/dsh-0.3-rc4/node_modules/@deepseek-ai/dsh/lib/bin.js plugin --profile tui-203 add ./packages/lk251066-dsh-tui-2.0.0-rc.1.tgz
+node compat/dsh-0.3-rc4/node_modules/@deepseek-ai/dsh/lib/bin.js plugin --profile tui-203 add @lk251066/dsh-tui@2.0.0-rc.1
 node compat/dsh-0.3-rc4/node_modules/@deepseek-ai/dsh/lib/bin.js --profile tui-203
 ```
 
 在其他项目里启动时，保持相同的 `DSH_HOME`，在项目目录用 `bin.js` 的绝对路径运行最后一条命令。新版沿用宿主保存的模型设置，需在交互终端启动。
+
+也可以从源码安装。先运行 `pnpm install --frozen-lockfile` 和 `pnpm run pack:artifact`，然后将上方 `add` 后的包名改为 `./packages/lk251066-dsh-tui-2.0.0-rc.1.tgz`。
 
 ### 旧版安装
 

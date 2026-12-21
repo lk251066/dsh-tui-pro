@@ -12,9 +12,6 @@ permissions:
 jobs:
   publish:
     runs-on: ubuntu-latest
-    env:
-      NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-
     steps:
       - name: Check out source
         uses: actions/checkout@v7
@@ -62,17 +59,26 @@ jobs:
         run: bash scripts/verify-session-roundtrip.sh
 
       - name: Publish package
-        working-directory: packages/dsh-tui
-        run: npm publish --access public --provenance
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          version="${RELEASE_TAG#v}"
+          channel=latest
+          if [[ "$version" == *-* ]]; then channel=next; fi
+          npm publish "./packages/lk251066-dsh-tui-$version.tgz" --access public --provenance --tag "$channel"
 
       - name: Verify registry publication
         env:
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
           expected_version="${RELEASE_TAG#v}"
+          archive="packages/lk251066-dsh-tui-$expected_version.tgz"
+          expected_integrity="sha512-$(openssl dgst -sha512 -binary "$archive" | openssl base64 -A)"
           for attempt in $(seq 1 30); do
-            published_version="$(npm view "@lk251066/dsh-tui@$expected_version" version 2>/dev/null || true)"
-            if [ "$published_version" = "$expected_version" ]; then
+            integrity="$(npm view "@lk251066/dsh-tui@$expected_version" dist.integrity --prefer-online 2>/dev/null || true)"
+            if [ -n "$integrity" ]; then
+              test "$integrity" = "$expected_integrity" || { echo 'Published archive differs from the tested package'; exit 1; }
               exit 0
             fi
             if [ "$attempt" -lt 30 ]; then
@@ -83,6 +89,7 @@ jobs:
           exit 1
 
       - name: Create checksummed GitHub Release
+        if: "!contains(github.ref_name, '-')"
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}

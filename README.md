@@ -14,19 +14,19 @@
 
 ## Quick start
 
-**Source preview 2.0.0-rc.1** targets `@deepseek-ai/dsh@0.3.0-rc.4`. The npm badge tracks the published package. To try this preview, build the local archive from a [repository checkout](https://github.com/lk251066/dsh-tui-pro) using Node.js `^24.22.3 || >=26.13.1` and pnpm 11.7.0. Run these commands at the repository root.
+**Release candidate 2.0.0-rc.1** targets `@deepseek-ai/dsh@0.3.0-rc.4`. npm uses `next` for previews and `latest` for stable packages. Run these commands from a [repository checkout](https://github.com/lk251066/dsh-tui-pro) with Node.js `^24.22.3 || >=26.13.1` and pnpm 11.7.0.
 
 Set `DSH_HOME` to a separate directory before installing and launching. Profiles share session storage within a home. Keep a backup of your old home and avoid opening it with the new host until you have tested migration on a copy. Set `DEEPSEEK_API_KEY` outside the checkout for real conversations.
 
 ```bash
-pnpm install --frozen-lockfile
-pnpm run pack:artifact
 pnpm --dir compat/dsh-0.3-rc4 install --frozen-lockfile --ignore-scripts
-node compat/dsh-0.3-rc4/node_modules/@deepseek-ai/dsh/lib/bin.js plugin --profile tui-203 add ./packages/lk251066-dsh-tui-2.0.0-rc.1.tgz
+node compat/dsh-0.3-rc4/node_modules/@deepseek-ai/dsh/lib/bin.js plugin --profile tui-203 add @lk251066/dsh-tui@2.0.0-rc.1
 node compat/dsh-0.3-rc4/node_modules/@deepseek-ai/dsh/lib/bin.js --profile tui-203
 ```
 
 For another project, launch from that directory with the absolute path to `bin.js` and the same `DSH_HOME`. The host supplies the saved model selection and owns session storage. Use an interactive terminal.
+
+To build locally, run `pnpm install --frozen-lockfile` and `pnpm run pack:artifact`, then replace the package name after `add` with `./packages/lk251066-dsh-tui-2.0.0-rc.1.tgz`.
 
 ### Legacy setup
 

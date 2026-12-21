@@ -4,9 +4,7 @@ All notable changes to this project will be documented in this file.
 
 The `v1.0.0` tag is not an installable public release: no npm package was published, and the repository-root tarball does not contain the required dsh bundle metadata. See [REPAIR_PLAN.md](REPAIR_PLAN.md) for the first verified release criteria.
 
-## [Unreleased]
-
-### 2.0.0-rc.1 source preview
+## [2.0.0-rc.1] - 2026-12-21
 
 - Shorten long workspace paths from the left so the model name stays visible in the footer. Keep relative export filenames visible in the success notice.
 - Target DSH 0.3.0-rc.4 with its agent factory, saved model defaults, session projections, per-session model selection, tool results and question events. The legacy 1.8.3 profile remains available under `compat/rc8`.
