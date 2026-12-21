@@ -14,27 +14,19 @@
 
 ## 快速开始
 
-**兼容性**　插件 `1.8.3` 已验证搭配宿主 `0.1.0-rc.8`。宿主 `0.3.0-rc.4` 会拒绝安装。若你使用其他版本，请用下方固定版本的 npx 命令和独立的 `tui-183` 配置，保留原配置。不要强制忽略版本检查。
+**兼容性**　插件 1.8.3 配合宿主 0.1.0-rc.8 使用。0.3.0-rc.4 会拒绝安装。仅指定旧宿主版本仍可能下载不兼容的 Cordis 依赖，导致启动失败。以下命令使用锁定的依赖和独立配置，不改全局版本。
 
-运行前需要 Node.js `^22.19.0 || >=24.0.0`，并在仓库之外配置 `DEEPSEEK_API_KEY`。
-
-如果已经安装 [`dsh` CLI](https://github.com/deepseek-ai/deepseek-harness)，只需安装一次插件及其 profile 配置层：
+准备 Node.js 24、pnpm 11，并在仓库外配置 `DEEPSEEK_API_KEY`。克隆后，在仓库根目录运行下面的命令。只需安装一次。
 
 ```bash
-dsh plugin --profile tui add @lk251066/dsh-tui
+pnpm --dir compat/rc8 install --frozen-lockfile --ignore-scripts
+node compat/rc8/node_modules/@deepseek-ai/dsh/lib/bin.js plugin --profile tui-183 add @lk251066/dsh-tui@1.8.3
 ```
 
-然后在任意项目目录中启动：
+启动时请在你的项目目录使用上面 bin.js 的绝对路径。仓库内的启动示例
 
 ```bash
-dsh --profile tui
-```
-
-也可以通过 `npx` 创建单独的配置：
-
-```bash
-npx -y @deepseek-ai/dsh@0.1.0-rc.8 plugin --profile tui-183 add @lk251066/dsh-tui@1.8.3
-npx -y @deepseek-ai/dsh@0.1.0-rc.8 --profile tui-183
+node compat/rc8/node_modules/@deepseek-ai/dsh/lib/bin.js --profile tui-183
 ```
 
 这个包同时包含 TUI 插件和 `cordis.patch.yml` profile 配置层，不需要安装第二个 bundle 包。

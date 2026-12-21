@@ -2,7 +2,7 @@
 
 ## Host compatibility and upgrade checks
 
-Run `pnpm run pack:artifact` before `pnpm run verify:public-host`. The default host is `0.1.0-rc.8`. To test a specific future host, set `DSH_TEST_HOST_VERSION` to its exact version for the smoke command. The disposable test home is inside the repository. Never point it at a real profile.
+Run `pnpm run pack:artifact` before `pnpm run verify:public-host`. The default host uses the frozen `compat/rc8` installation. Unlocked installs can resolve Cordis 4.2.1 and fail to load the HMR service. To test a specific future host, set `DSH_TEST_HOST_VERSION` to its exact version for the smoke command. The disposable test home is inside the repository. Never point it at a real profile.
 
 | Host | Plugin | Observed result on Windows |
 | --- | --- | --- |

@@ -1,0 +1,10 @@
+{
+  "name": "tui-host-rc8",
+  "private": true,
+  "dependencies": {
+    "@deepseek-ai/dsh": "0.1.0-rc.8"
+  },
+  "scripts": {
+    "dsh": "node node_modules/@deepseek-ai/dsh/lib/bin.js"
+  }
+}

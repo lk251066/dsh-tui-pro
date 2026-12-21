@@ -221,6 +221,8 @@ export type {
   TuiViewport,
 } from './extension/types.ts'
 
+import { serviceFiberState } from './service-fiber.ts'
+
 /** First terminal Cordis state: FAILED, DISPOSED, and UNLOADING are unusable. */
 const FIBER_FAILED = 3 as FiberState.FAILED
 /** Short, bounded window for a sibling session-query plugin to finish mounting. */
@@ -1596,7 +1598,8 @@ function createTuiChatInternal(
 
   function currentSessionQuery(): SessionQueryEngine | undefined {
     const implementation = ctx.reflect._getImpl('sessionQuery', false)
-    if (implementation === undefined || implementation.fiber.state >= FIBER_FAILED) return undefined
+    const state = serviceFiberState(implementation)
+    if (state === undefined || state >= FIBER_FAILED) return undefined
     return ctx.get('sessionQuery', false)
   }
 

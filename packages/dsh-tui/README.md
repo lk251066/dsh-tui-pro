@@ -8,20 +8,19 @@ A multi-session terminal workbench plugin and profile bundle for [DeepSeek Harne
 
 ## Install
 
-**Compatibility** · Plugin `1.8.3` was tested with host `0.1.0-rc.8`. Host `0.3.0-rc.4` rejects this plugin. If your global version differs, use the pinned npx commands below with the separate `tui-183` profile. Keep version checks enabled.
+**Compatibility** · Use plugin 1.8.3 with host 0.1.0-rc.8. Host 0.3.0-rc.4 rejects it. Even a fresh rc.8 install can pull incompatible Cordis dependencies. The following setup locks the host dependencies and uses a separate profile.
 
-This package requires Node.js `^22.19.0 || >=24.0.0`, the `dsh` CLI, and `DEEPSEEK_API_KEY` configured outside the package.
+Use Node.js 24, pnpm 11 and a `DEEPSEEK_API_KEY` set outside the repo. From a checkout of [dsh-tui-pro](https://github.com/lk251066/dsh-tui-pro), run once:
 
 ```bash
-dsh plugin --profile tui add @lk251066/dsh-tui
-dsh --profile tui
+pnpm --dir compat/rc8 install --frozen-lockfile --ignore-scripts
+node compat/rc8/node_modules/@deepseek-ai/dsh/lib/bin.js plugin --profile tui-183 add @lk251066/dsh-tui@1.8.3
 ```
 
-Without a global dsh installation:
+Launch from the checkout as shown below. From another project directory, use the absolute path to this bin.js.
 
 ```bash
-npx -y @deepseek-ai/dsh@0.1.0-rc.8 plugin --profile tui-183 add @lk251066/dsh-tui@1.8.3
-npx -y @deepseek-ai/dsh@0.1.0-rc.8 --profile tui-183
+node compat/rc8/node_modules/@deepseek-ai/dsh/lib/bin.js --profile tui-183
 ```
 
 The package declares its own `dsh.bundle.patch`; a separate bundle package is neither required nor supported.

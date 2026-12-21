@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -64,18 +64,19 @@ async function runChecked(command, args, options) {
 
 await rm(testRoot, { recursive: true, force: true })
 await mkdir(hostRoot, { recursive: true })
-await writeFile(join(hostRoot, 'package.json'), JSON.stringify({ name: 'dsh-public-host-smoke', private: true }, null, 2) + '\n')
-
-const installArgs = [
-  'add',
-  '--ignore-workspace',
-  '--ignore-scripts',
-  '--save-exact',
-  '--config.auto-install-peers=true',
-  '--config.strict-peer-dependencies=false',
-  '--registry=https://registry.npmjs.org',
-  `@deepseek-ai/dsh@${hostVersion}`,
-]
+const installArgs = ['install', '--frozen-lockfile', '--ignore-scripts']
+if (hostVersion === '0.1.0-rc.8') {
+  // The host's loose dependency ranges also admit incompatible Cordis loaders.
+  for (const file of ['package.json', 'pnpm-workspace.yaml', 'pnpm-lock.yaml']) {
+    await copyFile(join(repoRoot, 'compat', 'rc8', file), join(hostRoot, file))
+  }
+} else {
+  await writeFile(join(hostRoot, 'package.json'), JSON.stringify({
+    name: 'dsh-public-host-smoke', private: true, dependencies: { '@deepseek-ai/dsh': hostVersion },
+  }))
+  await writeFile(join(hostRoot, 'pnpm-workspace.yaml'), 'packages: []\n')
+  installArgs.splice(1, 1, '--no-frozen-lockfile')
+}
 const installCommand = process.platform === 'win32' ? process.env.ComSpec ?? 'cmd.exe' : 'pnpm'
 const installCommandArgs = process.platform === 'win32' ? ['/d', '/s', '/c', 'pnpm', ...installArgs] : installArgs
 console.log('Installing the public dsh host...')
