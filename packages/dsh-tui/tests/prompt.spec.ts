@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
+import { visibleWidth } from '@earendil-works/pi-tui'
+import { PromptContextComponent } from '../src/components/dialogs.ts'
 import { Context } from '@deepseek-ai/cordis'
 import TuiPromptService, {
   parseTuiPromptTemplate,
@@ -165,5 +167,33 @@ describe('TUI prompt templates', () => {
   it('preserves trusted ANSI fragments', () => {
     const powerline = '\x1b[44m work \x1b[34;46m\x1b[0m'
     expect(renderTuiPromptTemplate(parseTuiPromptTemplate('${powerline}'), () => powerline)).toBe(powerline)
+  })
+})
+
+describe('prompt layout', () => {
+  it('keeps the model and right prompt visible after a long Git workspace, including wide characters', () => {
+    const fields = new Map([
+      ['cwd', '\x1b[2m/home/user/长路径/测试/文档/project\x1b[22;39m'],
+      ['git/worktree', ' (main)'], ['model', '  local-fixture'], ['right', '42%'],
+    ])
+    const prompt = new PromptContextComponent(
+      parseTuiPromptTemplate('${cwd}${git/worktree}${model}'), parseTuiPromptTemplate('${right}'), key => fields.get(key),
+    )
+    const [line = ''] = prompt.render(40)
+    expect(line).toContain('…')
+    expect(line).toContain('project\x1b[22;39m (main)  local-fixture')
+    expect(line.endsWith('  42%')).toBe(true)
+    expect(visibleWidth(line)).toBe(40)
+    expect(prompt.render(100)[0]).toContain(fields.get('cwd'))
+    for (let width = 1; width < 70; width++) {
+      expect(visibleWidth(prompt.render(width)[0] ?? '')).toBeLessThanOrEqual(width)
+    }
+  })
+
+  it('preserves literal templates while reserving space for a right prompt', () => {
+    const prompt = new PromptContextComponent(
+      parseTuiPromptTemplate('abcdefgh'), parseTuiPromptTemplate('xyz'), () => undefined,
+    )
+    expect(prompt.render(9)).toEqual(['abcd\x1b[0m  xyz'])
   })
 })

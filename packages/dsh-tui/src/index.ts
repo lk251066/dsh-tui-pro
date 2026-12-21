@@ -7,7 +7,7 @@
 
 import { randomUUID } from 'node:crypto'
 import { stat } from 'node:fs/promises'
-import { resolve } from 'node:path'
+import { isAbsolute, relative, resolve } from 'node:path'
 import {
   CombinedAutocompleteProvider,
   Container,
@@ -2520,12 +2520,11 @@ function createTuiChatInternal(
       handler: ({ rawInput }) => {
         const argument = rawInput.trim()
         try {
-          const path = writeExport(
-            activeCwd(),
-            agent.session,
-            argument === '' ? undefined : resolve(activeCwd(), argument),
-          )
-          showTransientNotice(`Exported to ${path}`)
+          const cwd = activeCwd()
+          const path = writeExport(cwd, agent.session, argument === '' ? undefined : resolve(cwd, argument))
+          // A long working directory can push the entire filename out of the notice.
+          const label = isAbsolute(argument) ? path : relative(cwd, path)
+          showTransientNotice(`Exported to ${displayInlineText(label)}`)
         } catch (error) {
           appendNotice(`Export failed: ${errorChain(error)}`, 'error')
         }

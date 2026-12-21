@@ -11,6 +11,7 @@ import {
   SelectList,
   Text,
   matchesKey,
+  sliceByColumn,
   truncateToWidth,
   visibleWidth,
   wrapTextWithAnsi,
@@ -373,11 +374,29 @@ export class PromptContextComponent implements Component {
 
   invalidate(): void {}
 
+  /** Keep the model and context visible in deeply nested workspaces. */
+  private fitLeftPrompt(capacity: number): string {
+    const full = renderTuiPromptTemplate(this.leftTemplate, this.resolve)
+    const overflow = visibleWidth(full) - capacity
+    if (overflow <= 0) return full
+
+    const paths = this.leftTemplate.filter(token => token.kind === 'value' && token.name === 'cwd').length
+    if (paths === 0) return full
+    const cwd = this.resolve('cwd')
+    if (!cwd) return full
+
+    // Keep the path suffix and read past the last cell for closing ANSI sequences.
+    const end = visibleWidth(cwd)
+    const start = Math.min(end, Math.ceil(overflow / paths) + 1)
+    const short = '…' + sliceByColumn(cwd, start, end - start + 1, true)
+    return renderTuiPromptTemplate(this.leftTemplate, name => name === 'cwd' ? short : this.resolve(name))
+  }
+
   render(width: number): string[] {
     const right = truncateToWidth(renderTuiPromptTemplate(this.rightTemplate, this.resolve), width, '')
     const rightWidth = visibleWidth(right)
     const leftCapacity = Math.max(0, width - rightWidth - (rightWidth === 0 ? 0 : 2))
-    const left = truncateToWidth(renderTuiPromptTemplate(this.leftTemplate, this.resolve), leftCapacity, '')
+    const left = truncateToWidth(this.fitLeftPrompt(leftCapacity), leftCapacity, '')
     if (rightWidth === 0) return [left]
     const gap = ' '.repeat(Math.max(0, width - visibleWidth(left) - rightWidth))
     return [`${left}${gap}${right}`]

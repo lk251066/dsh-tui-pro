@@ -197,6 +197,8 @@ def main() -> int:
     missing = [marker.decode() for marker in markers if marker not in output]
     forbidden = [marker.decode() for marker in FORBIDDEN_MARKERS if marker in output]
     exit_code = os.waitstatus_to_exitcode(child_status)
+    if interaction_index != len(actions):
+        print(f"{args.scenario}: sent {interaction_index}/{len(actions)} commands, missing markers: {missing}", file=sys.stderr)
     if b"\x1b[?1049h" not in output or output.rfind(b"\x1b[?1049l") <= output.rfind(b"\x1b[?1049h"):
         print("PTY did not restore the main screen", file=sys.stderr)
         return 1
