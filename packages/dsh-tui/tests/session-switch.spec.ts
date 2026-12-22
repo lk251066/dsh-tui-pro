@@ -654,12 +654,14 @@ describe('multi-session switching (/new, /sessions)', () => {
       const detach = vi.spyOn(workspace, 'detachSession')
       harness.terminal.send('\x1b[3~')
       harness.terminal.send('\x1b[3~')
-      await tick()
+      // Closing first opens the assistant, which can require asynchronous file I/O.
+      await vi.waitFor(() => {
+        expect(harness.terminal.output).toContain('Session closed. History preserved.')
+      })
 
       expect(detach).toHaveBeenCalledTimes(1)
       expect(detach).toHaveBeenCalledWith(SessionId('main-session'))
       expect(workspace.sessionIds).not.toContain(SessionId('main-session'))
-      expect(harness.terminal.output).toContain('Session closed. History preserved.')
       expect(created.filter(record => record.agent.id === ASSISTANT_SESSION_ID)).toHaveLength(1)
 
       submit(harness, 'message after closing project')
@@ -698,14 +700,15 @@ describe('multi-session switching (/new, /sessions)', () => {
       const workspace = harness.ctx.workspaceRegistry.list()[0]!
 
       submit(harness, '/quit')
-      await tick()
+      await vi.waitFor(() => {
+        expect(harness.terminal.output).toContain('Session closed. History preserved.')
+      })
 
       expect(cancel).toHaveBeenCalledWith({ kind: 'user' })
       expect(project.disposed).toBe(1)
       expect(clearIntervalSpy).toHaveBeenCalledWith(projectStatusTimer)
       expect(workspace.sessionIds).not.toContain(project.agent.id)
       expect(harness.terminal.stopped).toBe(0)
-      expect(harness.terminal.output).toContain('Session closed. History preserved.')
       const assistant = created.find(record => record.agent.id === ASSISTANT_SESSION_ID)
       expect(assistant).toBeDefined()
       submit(harness, 'assistant remains open')
@@ -727,10 +730,11 @@ describe('multi-session switching (/new, /sessions)', () => {
       vi.spyOn(workspace, 'detachSession').mockRejectedValueOnce(new Error('detach failed'))
 
       submit(harness, '/quit')
-      await tick()
+      await vi.waitFor(() => {
+        expect(harness.terminal.output).toContain('Close session failed: detach failed')
+      })
 
       expect(workspace.sessionIds).toContain(SessionId('main-session'))
-      expect(harness.terminal.output).toContain('Close session failed: detach failed')
       submit(harness, 'project remains current')
       await tick()
       expect(harness.agent.sentMessages.at(-1)?.content).toEqual([
