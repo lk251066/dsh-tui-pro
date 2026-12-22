@@ -14,13 +14,14 @@
 
 ## 快速开始
 
-**候选版 2.0.0-rc.1** 适配 `@deepseek-ai/dsh@0.3.0-rc.4`。npm 的 `next` 用于候选版，`latest` 保留给稳定版。请准备 Node.js `^24.22.3 || >=26.13.1` 和 pnpm 11.7.0，在仓库根目录执行下列命令。
+**[候选版 2.0.0-rc.2](https://www.npmjs.com/package/@lk251066/dsh-tui/v/2.0.0-rc.2)** 适配 `@deepseek-ai/dsh@0.3.0-rc.4`。npm 的 `next` 用于候选版，`latest` 保留给稳定版。请准备 Node.js `^24.22.3 || >=26.13.1` 和 pnpm 11.7.0，在仓库根目录执行下列命令。
 
 安装和启动前请将 `DSH_HOME` 指向单独的目录。同一目录下的不同配置会共享会话存储。请备份旧目录，在副本上确认迁移结果后再处理原始数据。需要真实对话时，在仓库外配置 `DEEPSEEK_API_KEY`。
 
 ```bash
 pnpm --dir compat/dsh-0.3-rc4 install --frozen-lockfile --ignore-scripts
-node compat/dsh-0.3-rc4/node_modules/@deepseek-ai/dsh/lib/bin.js plugin --profile tui-203 add @lk251066/dsh-tui@2.0.0-rc.1
+node compat/dsh-0.3-rc4/node_modules/@deepseek-ai/dsh/lib/bin.js plugin --profile tui-203 add @lk251066/dsh-tui@2.0.0-rc.2
+node compat/dsh-0.3-rc4/node_modules/@deepseek-ai/dsh/lib/bin.js plugin --profile tui-203 why @lk251066/dsh-tui
 node compat/dsh-0.3-rc4/node_modules/@deepseek-ai/dsh/lib/bin.js --profile tui-203
 ```
 
@@ -28,9 +29,7 @@ node compat/dsh-0.3-rc4/node_modules/@deepseek-ai/dsh/lib/bin.js --profile tui-2
 
 也可以从源码安装。先运行 `pnpm install --frozen-lockfile` 和 `pnpm run pack:artifact`，然后将上方 `add` 后的包名改为 `./packages/lk251066-dsh-tui-2.0.0-rc.2.tgz`。
 
-### 源码预览 2.0.0-rc.2
-
-使用上面的本地构建包体验以下功能。npm 安装示例仍指向 rc.1。
+### 2.0.0-rc.2 新功能
 
 - 输入 `/switch` 后按会话标题、工作区、状态或 ID 筛选。也可以输入 `/switch 移动端 登录` 组合查询。按方向键或 PgUp/PgDn 选择，回车切换。Esc 先清空筛选，再按一次退出。编号沿用完整列表，精确匹配的唯一标题、ID 和原有数字快捷指令仍直接切换。
 - `/memory list` 在本地查看最近更新的 20 条共享记忆。`/memory search 编辑器` 查找全文或标签，最多显示最近的 20 条匹配。按 `r` 刷新、Esc 关闭。只读查看不会把结果发给模型或写进聊天记录，记忆开关保持原状。

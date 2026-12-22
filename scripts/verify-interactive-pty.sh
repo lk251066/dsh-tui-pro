@@ -13,17 +13,17 @@ dsh_bin="${DSH_PTY_DSH_BIN:-$host_root/node_modules/@deepseek-ai/dsh/lib/bin.js}
 node_bin="${NODE:-$(command -v node)}"
 capture="$output_root/interactive.typescript"
 readable="$output_root/interactive.strings"
-export_path="$output_root/pty-export.md"
-
-rm -f "$export_path"
-trap 'rm -f "$export_path"' EXIT
 
 test -f "$dsh_bin"
 command -v python3 >/dev/null
 mkdir -p "$output_root"
+export_dir="$(mktemp -d -- "$output_root/pty-export.XXXXXXXX")"
+export_path="$export_dir/transcript.md"
+trap 'rm -f -- "$export_path"; rmdir -- "$export_dir"' EXIT
 
 python3 "$repo_root/scripts/drive-interactive-pty.py" \
   --capture "$capture" \
+  --export-path "$export_path" \
   --cwd "$host_root" \
   --timeout "$timeout_seconds" \
   --columns "$columns" \
@@ -51,7 +51,7 @@ grep -aqF 'Switch active session' "$capture"
 grep -aqF 'No matching sessions.' "$capture"
 grep -aqF 'Saved memories' "$capture"
 grep -aqF 'No matching memories.' "$capture"
-test -f "$export_path"
+test -s "$export_path"
 grep -qF 'Assistant' "$readable"
 grep -qF 'Active' "$readable"
 grep -qF 'Status' "$readable"

@@ -14,13 +14,14 @@
 
 ## Quick start
 
-**Release candidate 2.0.0-rc.1** targets `@deepseek-ai/dsh@0.3.0-rc.4`. npm uses `next` for previews and `latest` for stable packages. Run these commands from a [repository checkout](https://github.com/lk251066/dsh-tui-pro) with Node.js `^24.22.3 || >=26.13.1` and pnpm 11.7.0.
+**[Release candidate 2.0.0-rc.2](https://www.npmjs.com/package/@lk251066/dsh-tui/v/2.0.0-rc.2)** targets `@deepseek-ai/dsh@0.3.0-rc.4`. npm uses `next` for previews and `latest` for stable packages. Run these commands from a [repository checkout](https://github.com/lk251066/dsh-tui-pro) with Node.js `^24.22.3 || >=26.13.1` and pnpm 11.7.0.
 
 Set `DSH_HOME` to a separate directory before installing and launching. Profiles share session storage within a home. Keep a backup of your old home and avoid opening it with the new host until you have tested migration on a copy. Set `DEEPSEEK_API_KEY` outside the checkout for real conversations.
 
 ```bash
 pnpm --dir compat/dsh-0.3-rc4 install --frozen-lockfile --ignore-scripts
-node compat/dsh-0.3-rc4/node_modules/@deepseek-ai/dsh/lib/bin.js plugin --profile tui-203 add @lk251066/dsh-tui@2.0.0-rc.1
+node compat/dsh-0.3-rc4/node_modules/@deepseek-ai/dsh/lib/bin.js plugin --profile tui-203 add @lk251066/dsh-tui@2.0.0-rc.2
+node compat/dsh-0.3-rc4/node_modules/@deepseek-ai/dsh/lib/bin.js plugin --profile tui-203 why @lk251066/dsh-tui
 node compat/dsh-0.3-rc4/node_modules/@deepseek-ai/dsh/lib/bin.js --profile tui-203
 ```
 
@@ -28,9 +29,7 @@ For another project, launch from that directory with the absolute path to `bin.j
 
 To build locally, run `pnpm install --frozen-lockfile` and `pnpm run pack:artifact`, then replace the package name after `add` with `./packages/lk251066-dsh-tui-2.0.0-rc.2.tgz`.
 
-### Source preview 2.0.0-rc.2
-
-Use the local build above for these features. The npm example installs rc.1.
+### Using 2.0.0-rc.2
 
 - Type in `/switch` to filter active sessions by title, workspace, status or ID. Combine terms with spaces, for example `/switch mobile login`. Move with the arrows or PgUp/PgDn, then press Enter. Esc clears a filter before closing. Numbers keep their original order. Exact unique titles, IDs and numeric shortcuts still switch directly.
 - `/memory list` shows the 20 most recently updated shared memories. `/memory search editor` searches all text and tags and shows up to 20 recent matches. Press `r` to refresh or Esc to close. Viewing keeps the session's recall setting unchanged. The results stay out of model requests and chat history.

@@ -6,8 +6,8 @@ Run `pnpm run pack:artifact`, `bash scripts/verify-packed-artifact.sh` and `pnpm
 
 | Host | Plugin | Scope |
 | --- | --- | --- |
-| 0.3.0-rc.4 | 2.0.0-rc.2 | Current source, active-session filtering and local memory review |
-| 0.3.0-rc.4 | 2.0.0-rc.1 | Published preview, clean profile and terminal workbench |
+| 0.3.0-rc.4 | 2.0.0-rc.2 | Published on npm `next`, active-session filtering and local memory review |
+| 0.3.0-rc.4 | 2.0.0-rc.1 | Previous preview, clean profile and terminal workbench |
 | 0.1.0-rc.8 | 1.8.3 | Legacy frozen profile in `compat/rc8` |
 | 0.3.0-rc.4 | 1.8.3 | Incompatible peer requirements |
 
@@ -353,7 +353,7 @@ Exercise these behaviors through the installed profile:
 32. `/queue` is absent from command help and autocomplete; Tab, Up, and Esc provide the complete queue interaction.
 33. Fork, rewind, resume, assistant recovery, workspace-attachment failure, and UI-adoption failure leave no unowned agent handle or unintended Active membership. The assistant rejects fork and rewind.
 
-`scripts/verify-interactive-pty.sh` drives the packed plugin through a Python standard-library PTY. The driver answers terminal capability queries, exercises welcome and compact headers, memory status and toggles, clipboard-image failure, valid command paths, session creation and switching, history, export, and shutdown. The captured ANSI stream is replayed through `@xterm/headless` at the requested terminal size; the check requires the borderless fixed workbench, the Assistant section to the right of the single separator, Active project sessions, the editor to the left, and no duplicate attachment service. The repository snapshot suite remains the keyless evidence for stable rendered output.
+`scripts/verify-interactive-pty.sh` drives the packed plugin through a Python standard-library PTY. The driver answers terminal capability queries, exercises welcome and compact headers, memory status and toggles, clipboard-image failure, valid command paths, session creation and switching, history, export, and shutdown. Set `DSH_PTY_OUTPUT_DIR` to store the captures outside the host directory. The verifier checks a nonempty transcript in a temporary subdirectory there and removes only that test export. The captured ANSI stream is replayed through `@xterm/headless` at the requested terminal size; the check requires the borderless fixed workbench, the Assistant section to the right of the single separator, Active project sessions, the editor to the left, and no duplicate attachment service. The repository snapshot suite remains the keyless evidence for stable rendered output.
 
 ## Registry verification
 

@@ -31,7 +31,7 @@ TERMINAL_RESPONSES = (
     (b"\x1b[c", b"\x1b[?1;2c"),
     (b"\x1b[16t", b"\x1b[6;18;9t"),
 )
-INTERACTIONS = (
+BEFORE_EXPORT = (
     (0.0, b"/help\r"),
     (0.4, b"\x1b"),
     (0.3, b"/settings\r"),
@@ -57,7 +57,8 @@ INTERACTIONS = (
     (0.6, b"\x1b"),
     (0.2, b"/status\r"),
     (0.6, b"\x1b"),
-    (0.6, b"/export ../pty-export.md\r"),
+)
+AFTER_EXPORT = (
     (0.3, b"\x1b[<64;10;4M"),
     (0.2, b"\x1b[<65;10;4M"),
     (0.2, b"/new\r"),
@@ -83,6 +84,7 @@ INTERACTIONS = (
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     parser.add_argument("--capture", required=True)
+    parser.add_argument("--export-path", type=Path)
     parser.add_argument("--scenario", choices=["workbench", "record", "resume"], default="workbench")
     parser.add_argument("--cwd", required=True)
     parser.add_argument("--env", action="append", default=[])
@@ -95,6 +97,12 @@ def parse_args() -> argparse.Namespace:
         args.command = args.command[1:]
     if not args.command:
         parser.error("a command is required after --")
+    if args.scenario == "workbench":
+        if args.export_path is None:
+            parser.error("--export-path is required for the workbench scenario")
+        args.export_path = args.export_path.absolute()
+        if not str(args.export_path).isprintable():
+            parser.error("--export-path must contain only printable characters")
     return args
 
 
@@ -129,7 +137,6 @@ def main() -> int:
     args = parse_args()
     environment = child_environment(args.env)
     markers = FRAME_MARKERS
-    actions = INTERACTIONS
     if args.scenario == "record":
         # Send a synthetic prompt only after the isolated local model is visible.
         markers = (*markers, b"local-fixture")
@@ -146,6 +153,12 @@ def main() -> int:
             (b"Exported to", b"/fork\r"),
             (b"Forked into", b"/export branch.md\r"),
             (b"branch.md", b"/exit\r"),
+        )
+    else:
+        actions = (
+            *BEFORE_EXPORT,
+            (0.6, f"/export {args.export_path}\r".encode()),
+            *AFTER_EXPORT,
         )
     capture_path = Path(args.capture)
     capture_path.parent.mkdir(parents=True, exist_ok=True)
