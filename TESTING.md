@@ -6,7 +6,8 @@ Run `pnpm run pack:artifact`, `bash scripts/verify-packed-artifact.sh` and `pnpm
 
 | Host | Plugin | Scope |
 | --- | --- | --- |
-| 0.3.0-rc.4 | 2.0.0-rc.1 | Current source, clean profile and terminal workbench |
+| 0.3.0-rc.4 | 2.0.0-rc.2 | Current source, active-session filtering and local memory review |
+| 0.3.0-rc.4 | 2.0.0-rc.1 | Published preview, clean profile and terminal workbench |
 | 0.1.0-rc.8 | 1.8.3 | Legacy frozen profile in `compat/rc8` |
 | 0.3.0-rc.4 | 1.8.3 | Incompatible peer requirements |
 

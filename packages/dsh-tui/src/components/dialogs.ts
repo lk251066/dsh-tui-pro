@@ -27,7 +27,7 @@ import type { LlmModelInfo, LlmModelReasoningInfo, ReasoningEffortId } from '@de
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { SessionRecord } from '@deepseek-ai/dsh-session-query'
 import type { AskUserQuestionItem } from '@deepseek-ai/dsh-user-questions'
-import { BRACKETED_PASTE_END, BRACKETED_PASTE_START, displayText, sanitizePastedText } from './text.ts'
+import { BRACKETED_PASTE_END, BRACKETED_PASTE_START, displayInlineText, displayText, sanitizePastedText } from './text.ts'
 import { dialogSelectTheme, type Palette } from './theme.ts'
 import type { ToolCardVisibility } from './transcript.ts'
 import {
@@ -59,47 +59,125 @@ export interface SessionSwitchChoice {
   readonly current: boolean
 }
 
+/** Keep split terminal pastes inside the filter, including embedded Enter/Escape keys. */
+class SessionSearchInput extends Input {
+  private pendingPaste: string | undefined
+
+  consumePaste(data: string, dispatch: (key: string) => void, changed: () => void): boolean {
+    const start = data.indexOf(BRACKETED_PASTE_START)
+    if (this.pendingPaste === undefined && start < 0) return false
+    if (this.pendingPaste === undefined) {
+      const prefix = data.slice(0, start)
+      if (prefix !== '') dispatch(prefix)
+      this.pendingPaste = data.slice(start + BRACKETED_PASTE_START.length)
+    } else {
+      this.pendingPaste += data
+    }
+    const end = this.pendingPaste.indexOf(BRACKETED_PASTE_END)
+    if (end < 0) return true
+    const pasted = sanitizePastedText(this.pendingPaste.slice(0, end))
+    const remaining = this.pendingPaste.slice(end + BRACKETED_PASTE_END.length)
+    this.pendingPaste = undefined
+    const previous = this.getValue()
+    this.handleInput(`${BRACKETED_PASTE_START}${pasted}${BRACKETED_PASTE_END}`)
+    if (this.getValue() !== previous) changed()
+    if (remaining !== '') dispatch(remaining)
+    return true
+  }
+}
+
 /** Bottom selector for switching among the persistent sidebar's active sessions. */
 export class SessionSwitchDialog implements Component {
-  private readonly list: SelectList
+  private readonly search = new SessionSearchInput()
+  private readonly items: SelectItem[]
+  private results: SelectItem[] = []
+  private list: SelectList
+  private readonly currentId: string | undefined
 
   constructor(
     choices: readonly SessionSwitchChoice[],
     private readonly palette: Palette,
-    done: (id: string) => void,
-    cancel: () => void,
+    private readonly done: (id: string) => void,
+    private readonly cancel: () => void,
+    initialQuery = '',
   ) {
-    const items: SelectItem[] = choices.map(choice => ({
+    this.currentId = choices.find(choice => choice.current)?.id
+    this.items = choices.map((choice, index) => ({
       value: choice.id,
-      label: displayText(choice.title),
+      // Numbers always refer to the full sidebar order, even when filtered.
+      label: `${index + 1}. ${displayInlineText(choice.title)}`,
       description: [
-        ...choice.workspace === undefined ? [] : [displayText(choice.workspace)],
+        ...choice.workspace === undefined ? [] : [displayInlineText(choice.workspace)],
         choice.status,
         ...choice.current ? ['current'] : [],
       ].join(' · '),
     }))
-    this.list = new SelectList(items, Math.max(1, Math.min(8, items.length)), dialogSelectTheme(palette))
-    this.list.setSelectedIndex(Math.max(0, choices.findIndex(choice => choice.current)))
-    this.list.onSelect = item => { done(item.value) }
-    this.list.onCancel = cancel
+    this.search.setValue(sanitizePastedText(initialQuery).replaceAll('\n', ' '))
+    this.list = this.buildList()
+  }
+
+  private buildList(): SelectList {
+    const query = this.search.getValue().trim().toLowerCase()
+    const terms = query.split(/\s+/u)
+    this.results = query === '' ? this.items : this.items.filter(item => {
+      const fields = [item.label, item.description, item.value].join(' ').toLowerCase()
+      return terms.every(term => fields.includes(term))
+    })
+    const list = new SelectList(this.results, 8, dialogSelectTheme(this.palette), {
+      minPrimaryColumnWidth: 12, maxPrimaryColumnWidth: 32,
+    })
+    if (query === '') list.setSelectedIndex(Math.max(0, this.items.findIndex(item => item.value === this.currentId)))
+    list.onSelect = item => { this.done(item.value) }
+    return list
   }
 
   invalidate(): void {
     this.list.invalidate()
+    this.search.invalidate()
   }
 
   handleInput(data: string): void {
-    if (matchesKey(data, Key.ctrl('c'))) this.list.onCancel?.()
-    else this.list.handleInput(data)
+    if (this.search.consumePaste(data, key => { this.handleInput(key) }, () => {
+      this.list = this.buildList()
+      this.invalidate()
+    })) return
+    if (matchesKey(data, Key.ctrl('c'))) {
+      this.cancel()
+    } else if (matchesKey(data, Key.escape)) {
+      if (this.search.getValue() === '') this.cancel()
+      else {
+        this.search.setValue('')
+        this.list = this.buildList()
+      }
+    } else if (matchesKey(data, Key.up) || matchesKey(data, Key.down) || matchesKey(data, Key.enter)) {
+      if (this.results.length > 0) this.list.handleInput(data)
+    } else if (matchesKey(data, Key.pageUp) || matchesKey(data, Key.pageDown)) {
+      const selected = this.list.getSelectedItem()
+      if (selected) this.list.setSelectedIndex(this.results.indexOf(selected) + (matchesKey(data, Key.pageUp) ? -8 : 8))
+    } else {
+      const previous = this.search.getValue()
+      this.search.handleInput(data)
+      if (this.search.getValue() !== previous) this.list = this.buildList()
+    }
     this.invalidate()
   }
 
   render(width: number): string[] {
-    const innerWidth = Math.max(1, width - 4)
-    return renderBottomInteraction('Switch active session', [
-      ...this.list.render(innerWidth),
-      '',
-      this.palette.dim('↑/↓ move • Enter switch • Esc cancel'),
+    const inner = Math.max(1, width - 4)
+    this.search.focused = true
+    const selected = this.list.getSelectedItem()
+    const detail = selected
+      ? this.palette.dim(`${displayInlineText(selected.value)}  ·  ${selected.description ?? ''}`)
+      : this.palette.warning('No matching sessions.')
+    const count = `${this.results.length}/${this.items.length}`
+    const title = inner < 30 ? `Switch · ${count}` : `Switch active session · ${count}`
+    return renderBottomInteraction(title, [
+      this.search.render(inner).join(''),
+      ...(selected ? this.list.render(inner) : []),
+      detail,
+      this.palette.dim(this.search.getValue() === ''
+        ? '↑/↓ move • Enter switch • Type to filter • Esc cancel'
+        : '↑/↓ move • Enter switch • Esc clear'),
     ], width, this.palette)
   }
 }
@@ -483,7 +561,7 @@ export function renderBottomInteraction(
   const indent = ' '.repeat(horizontalPadding)
   const lines = [
     '',
-    `${indent}${palette.bold(palette.accent(displayText(title)))}`,
+    `${indent}${palette.bold(palette.accent(truncateToWidth(displayText(title), innerWidth, '')))}`,
     '',
   ]
   for (const line of body) {
@@ -1238,8 +1316,7 @@ export type ResumeScope = 'active' | 'all'
  * and `setCandidates` swaps the scanned rows in without replacing the overlay.
  */
 export class ResumePicker implements Component, Focusable {
-  private readonly search = new Input()
-  private pasteBuffer: string | undefined
+  private readonly search = new SessionSearchInput()
   private selectedIndex = 0
   private error = ''
   private scope: ResumeScope = 'all'
@@ -1305,34 +1382,12 @@ export class ResumePicker implements Component, Focusable {
     return Math.min(this.maxVisible, candidateBudget)
   }
 
-  private handleBracketedPaste(data: string): boolean {
-    const start = data.indexOf(BRACKETED_PASTE_START)
-    if (this.pasteBuffer === undefined && start < 0) return false
-    if (this.pasteBuffer === undefined) {
-      const prefix = data.slice(0, start)
-      if (prefix !== '') this.handleInput(prefix)
-      this.pasteBuffer = data.slice(start + BRACKETED_PASTE_START.length)
-    } else {
-      this.pasteBuffer += data
-    }
-    const end = this.pasteBuffer.indexOf(BRACKETED_PASTE_END)
-    if (end < 0) return true
-    const pasted = sanitizePastedText(this.pasteBuffer.slice(0, end))
-    const remaining = this.pasteBuffer.slice(end + BRACKETED_PASTE_END.length)
-    this.pasteBuffer = undefined
-    const previous = this.search.getValue()
-    this.search.handleInput(`${BRACKETED_PASTE_START}${pasted}${BRACKETED_PASTE_END}`)
-    if (this.search.getValue() !== previous) {
+  handleInput(data: string): void {
+    if (this.search.consumePaste(data, key => { this.handleInput(key) }, () => {
       this.selectedIndex = 0
       this.error = ''
-    }
-    if (remaining !== '') this.handleInput(remaining)
-    this.invalidate()
-    return true
-  }
-
-  handleInput(data: string): void {
-    if (this.handleBracketedPaste(data)) return
+      this.invalidate()
+    })) return
     const filtered = this.filtered()
     if (matchesKey(data, Key.ctrl('c'))) {
       this.cancel()

@@ -103,6 +103,58 @@ describe('TUI memory persistence', () => {
     await ctx.fiber.dispose()
   })
 
+  it('deduplicates concurrent saves from different agents, including across restarts', async () => {
+    const root = await freshRoot()
+    const first = await harness(root)
+    const saves = await Promise.all(Array.from({ length: 10 }, (_, n) =>
+      first.memory.add('同一条偏好', [String(n)])))
+    expect(new Set(saves.map(item => item.id)).size).toBe(1)
+    expect(saves[0]?.tags).toEqual(['0'])
+    await first.ctx.fiber.dispose()
+    const second = await harness(root)
+    expect(second.memory.list()).toEqual([saves[0]])
+    await second.ctx.fiber.dispose()
+  })
+
+  it('orders edits and deletes, and recovers after a conflicting edit', async () => {
+    const { ctx, memory } = await harness(await freshRoot())
+    try {
+      const a = await memory.add('first')
+      const b = await memory.add('second')
+      const changes = await Promise.allSettled([
+        memory.update(a.id, { text: 'same' }),
+        memory.update(b.id, { text: 'same' }),
+        memory.update(a.id, { tags: ['last'] }),
+      ])
+      expect(changes.map(c => c.status)).toEqual(['fulfilled', 'rejected', 'fulfilled'])
+      expect(memory.search('same')).toMatchObject([{ id: a.id, tags: ['last'] }])
+      const [removed, replacement] = await Promise.all([memory.remove(a.id), memory.add('same')])
+      expect(removed).toBe(true)
+      expect(replacement.id).not.toBe(a.id)
+      expect(memory.search('same')).toEqual([replacement])
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('reviews recent records and searches text or tags across the entire store', async () => {
+    const { ctx, memory } = await harness(await freshRoot())
+    try {
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(100)
+      const first = await memory.add('旧偏好', ['Editor'])
+      clock.mockReturnValue(200)
+      const second = await memory.add('新的偏好')
+      expect(memory.browse('', 1)).toEqual({ records: [second], total: 2 })
+      expect(memory.browse('EDITOR', 1)).toEqual({ records: [first], total: 1 })
+      expect(memory.search('')).toEqual([])
+      clock.mockReturnValue(300)
+      const edited = await memory.update(first.id, { text: '最新偏好' })
+      expect(memory.browse('偏好', 1)).toEqual({ records: [edited], total: 2 })
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('updates a record in place, preserves createdAt, and advances updatedAt', async () => {
     const { ctx, memory } = await harness(await freshRoot())
     const clock = vi.spyOn(Date, 'now').mockReturnValue(1_000)

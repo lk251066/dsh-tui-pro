@@ -14,7 +14,8 @@ import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { Session } from '@deepseek-ai/dsh-session'
 import { contextMeter, diagnosticMeter, formatDiagnosticCount, formatDiagnosticNumber, StaticDialog } from '../components/dialogs.ts'
 import type { Palette } from '../components/theme.ts'
-import { displayText } from '../components/text.ts'
+import { displayInlineText, displayText } from '../components/text.ts'
+import type { TuiMemoryService } from './memory.ts'
 import { contentText } from '../components/content.ts'
 import type { ChannelNotice, ChatChannelDeps } from './channel.ts'
 
@@ -22,6 +23,20 @@ import type { ChannelNotice, ChatChannelDeps } from './channel.ts'
 export interface InsightsDeps extends ChatChannelDeps, ChannelNotice {
   /** The agent whose session every surface reads. */
   agent: Agent
+}
+
+/** Render only in the transient local viewer, never in the chat log or prompt. */
+export function memoryLines(memory: Pick<TuiMemoryService, 'browse'>, query: string, palette: Palette): string[] {
+  const { records, total } = memory.browse(query)
+  if (total === 0) return [palette.dim(query ? 'No matching memories.' : 'No saved memories.')]
+  const lines: string[] = [palette.dim(`Shared memories · ${records.length} of ${total} · newest first`)]
+  if (records.length < total) lines.push(palette.dim('Use /memory search <text or tag> to narrow results.'))
+  for (const record of records) {
+    const tags = record.tags.map(tag => `#${displayInlineText(tag)}`).join(' ')
+    const date = new Date(record.updatedAt).toISOString().slice(0, 10)
+    lines.push('', palette.accent([date, tags].filter(Boolean).join('  ')), displayText(record.text))
+  }
+  return lines
 }
 
 /** Read one projection value off the optional projection registry. */

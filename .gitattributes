@@ -1,0 +1,3 @@
+# Keep the portable test scripts runnable in archives created on Windows.
+*.sh text eol=lf
+*.py text eol=lf

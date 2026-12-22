@@ -107,6 +107,42 @@ describe('TUI media and memory integration', () => {
     }
   })
 
+  it('reviews shared memory locally without enabling recall or sending a prompt', async () => {
+    const terminal = new HeadlessTerminal(116, 26)
+    const saved = { text: 'private teal fixture', tags: ['fixture'], updatedAt: 1_000 }
+    const browse = vi.fn((query: string) => query === 'absent'
+      ? { records: [], total: 0 }
+      : { records: [saved], total: 1 })
+    const setEnabled = vi.fn()
+    const harness = await createTuiTestHarness(terminal, vi.fn(), {
+      configureContext: async (ctx) => {
+        await configureBase(ctx)
+        ctx.provide('memory', { isEnabled: () => false, setEnabled, browse } as never)
+      },
+    })
+    try {
+      await terminal.waitForFrame(0)
+      for (const [command, expected] of [
+        ['/memory list', saved.text],
+        ['/memory search Fixture', '#fixture'],
+        ['/memory search absent', 'No matching memories.'],
+      ] as const) {
+        terminal.send(command)
+        terminal.send('\r')
+        await vi.waitFor(async () => { expect(await terminal.snapshot()).toContain(expected) })
+        terminal.send('\x1b')
+        await vi.waitFor(async () => { expect(await terminal.snapshot()).not.toContain(expected) })
+      }
+      expect(browse).toHaveBeenCalledWith('Fixture')
+      expect(setEnabled).not.toHaveBeenCalled()
+      expect(harness.agent.sentMessages).toHaveLength(0)
+      expect(JSON.stringify(harness.agent.session.snapshotEvents())).not.toContain(saved.text)
+    } finally {
+      await disposeTuiTestHarness(harness)
+      await terminal.dispose()
+    }
+  })
+
   it('installs and removes memory tools through the session command', async () => {
     let enabled = false
     const disposeMemoryScope = vi.fn()

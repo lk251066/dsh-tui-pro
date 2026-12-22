@@ -26,7 +26,14 @@ node compat/dsh-0.3-rc4/node_modules/@deepseek-ai/dsh/lib/bin.js --profile tui-2
 
 在其他项目里启动时，保持相同的 `DSH_HOME`，在项目目录用 `bin.js` 的绝对路径运行最后一条命令。新版沿用宿主保存的模型设置，需在交互终端启动。
 
-也可以从源码安装。先运行 `pnpm install --frozen-lockfile` 和 `pnpm run pack:artifact`，然后将上方 `add` 后的包名改为 `./packages/lk251066-dsh-tui-2.0.0-rc.1.tgz`。
+也可以从源码安装。先运行 `pnpm install --frozen-lockfile` 和 `pnpm run pack:artifact`，然后将上方 `add` 后的包名改为 `./packages/lk251066-dsh-tui-2.0.0-rc.2.tgz`。
+
+### 源码预览 2.0.0-rc.2
+
+使用上面的本地构建包体验以下功能。npm 安装示例仍指向 rc.1。
+
+- 输入 `/switch` 后按会话标题、工作区、状态或 ID 筛选。也可以输入 `/switch 移动端 登录` 组合查询。按方向键或 PgUp/PgDn 选择，回车切换。Esc 先清空筛选，再按一次退出。编号沿用完整列表，精确匹配的唯一标题、ID 和原有数字快捷指令仍直接切换。
+- `/memory list` 在本地查看最近更新的 20 条共享记忆。`/memory search 编辑器` 查找全文或标签，最多显示最近的 20 条匹配。按 `r` 刷新、Esc 关闭。只读查看不会把结果发给模型或写进聊天记录，记忆开关保持原状。
 
 ### 旧版安装
 

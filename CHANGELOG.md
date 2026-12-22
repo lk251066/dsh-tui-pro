@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 The `v1.0.0` tag is not an installable public release: no npm package was published, and the repository-root tarball does not contain the required dsh bundle metadata. See [REPAIR_PLAN.md](REPAIR_PLAN.md) for the first verified release criteria.
 
+## [2.0.0-rc.2] - Unreleased
+
+- Filter active sessions by title, workspace, status or ID and keep their original numbers. Exact names and direct numeric shortcuts still work.
+- Inspect up to 20 recent shared memories or search saved text and tags in a read-only local view, without changing recall or contacting a provider.
+- Serialize saves, corrections and deletions in the shared memory service. Concurrent saves of identical text now return the same record. Existing entries are untouched.
+
 ## [2.0.0-rc.1] - 2026-12-21
 
 - Shorten long workspace paths from the left so the model name stays visible in the footer. Keep relative export filenames visible in the success notice.

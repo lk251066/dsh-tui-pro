@@ -133,6 +133,7 @@ export class TuiMemoryService extends Service {
 
   private memories: KvTable<MemoryId, MemoryRow> | undefined
   private sessionSettings: KvTable<SessionId, SessionSettingRow> | undefined
+  private pendingWrite: Promise<void> = Promise.resolve()
   private readonly maxTextChars: number
   private readonly recallMaxChars: number
 
@@ -149,9 +150,31 @@ export class TuiMemoryService extends Service {
   /** Open and own the durable memory domain. */
   protected async [Service.init](): Promise<void> {
     const domain = await this.ctx.storageDomain.open(tuiMemoryDomainSpec)
-    this.ctx.effect(() => async () => { await domain.close() }, 'memory.domainClose')
+    this.ctx.effect(() => async () => {
+      await this.pendingWrite
+      await domain.close()
+    }, 'memory.domainClose')
     this.memories = domain.table('memories')
     this.sessionSettings = domain.table('session_settings')
+  }
+
+  // The storage backend queues puts, but reads see only committed rows. Serialize
+  // the read/check/write as one operation across the agents sharing this service.
+  private write<T>(operation: () => Promise<T>): Promise<T> {
+    const result = this.pendingWrite.then(operation)
+    this.pendingWrite = result.then(() => {}, () => {})
+    return result
+  }
+
+  private duplicate(text: string, except?: MemoryId): MemoryRecord | undefined {
+    // Match the oldest record as list() did, without cloning and sorting the whole store.
+    let match: MemoryRecord | undefined
+    for (const [id, row] of this.requireMemories().entries()) {
+      if (id === except || row.text !== text) continue
+      const record = snapshot(id, row)
+      if (match === undefined || byCreation(record, match) < 0) match = record
+    }
+    return match
   }
 
   /** Memories in creation order. */
@@ -170,18 +193,20 @@ export class TuiMemoryService extends Service {
    */
   async add(text: string, tags?: readonly string[]): Promise<MemoryRecord> {
     const normalizedText = this.validateText(text)
-    const duplicate = this.list().find(record => record.text === normalizedText)
-    if (duplicate !== undefined) return duplicate
-    const now = Date.now()
-    const id = randomUUID() as MemoryId
-    const row: MemoryRow = {
-      text: normalizedText,
-      tags: normalizeTags(tags),
-      createdAt: now,
-      updatedAt: now,
-    }
-    await this.requireMemories().put(id, row)
-    return snapshot(id, row)
+    return this.write(async () => {
+      const duplicate = this.duplicate(normalizedText)
+      if (duplicate !== undefined) return duplicate
+      const now = Date.now()
+      const id = randomUUID() as MemoryId
+      const row: MemoryRow = {
+        text: normalizedText,
+        tags: normalizeTags(tags),
+        createdAt: now,
+        updatedAt: now,
+      }
+      await this.requireMemories().put(id, row)
+      return snapshot(id, row)
+    })
   }
 
   /**
@@ -191,28 +216,30 @@ export class TuiMemoryService extends Service {
    * @returns The updated record, or `undefined` when the id is unknown.
    */
   async update(id: MemoryId, patch: { text?: string; tags?: readonly string[] }): Promise<MemoryRecord | undefined> {
-    const table = this.requireMemories()
-    const current = table.get(id)
-    if (current === undefined) return undefined
-    if (patch.text === undefined && patch.tags === undefined) {
-      throw new Error('memory update must provide text or tags')
-    }
-    const text = patch.text === undefined ? current.text : this.validateText(patch.text)
-    const duplicate = this.list().find(record => record.id !== id && record.text === text)
-    if (duplicate !== undefined) throw new Error(`memory text already exists as ${String(duplicate.id)}`)
-    const row: MemoryRow = {
-      ...current,
-      text,
-      tags: patch.tags === undefined ? current.tags : normalizeTags(patch.tags),
-      updatedAt: Math.max(Date.now(), current.updatedAt + 1),
-    }
-    await table.put(id, row)
-    return snapshot(id, row)
+    return this.write(async () => {
+      const table = this.requireMemories()
+      const current = table.get(id)
+      if (current === undefined) return undefined
+      if (patch.text === undefined && patch.tags === undefined) {
+        throw new Error('memory update must provide text or tags')
+      }
+      const text = patch.text === undefined ? current.text : this.validateText(patch.text)
+      const duplicate = this.duplicate(text, id)
+      if (duplicate !== undefined) throw new Error(`memory text already exists as ${String(duplicate.id)}`)
+      const row: MemoryRow = {
+        ...current,
+        text,
+        tags: patch.tags === undefined ? current.tags : normalizeTags(patch.tags),
+        updatedAt: Math.max(Date.now(), current.updatedAt + 1),
+      }
+      await table.put(id, row)
+      return snapshot(id, row)
+    })
   }
 
   /** Remove one durable memory by identity. */
   async remove(id: MemoryId): Promise<boolean> {
-    return this.requireMemories().delete(id)
+    return this.write(() => this.requireMemories().delete(id))
   }
 
   /**
@@ -223,13 +250,20 @@ export class TuiMemoryService extends Service {
    */
   search(query: string, limit: number = DEFAULT_SEARCH_LIMIT): readonly MemoryRecord[] {
     const resolvedLimit = positiveInteger(limit, 'search limit')
+    if (query.trim() === '') return []
+    return this.browse(query, resolvedLimit).records
+  }
+
+  /** Local review, including the total when only the most recent matches are shown. */
+  browse(query = '', limit = DEFAULT_SEARCH_LIMIT): { records: readonly MemoryRecord[]; total: number } {
+    const resolvedLimit = positiveInteger(limit, 'browse limit')
     const needle = query.trim().toLocaleLowerCase()
-    if (needle === '') return []
-    return this.list()
-      .filter(record => record.text.toLocaleLowerCase().includes(needle)
-        || record.tags.some(tag => tag.includes(needle)))
-      .sort(byRecent)
-      .slice(0, resolvedLimit)
+    const matching: MemoryRecord[] = []
+    for (const [id, row] of this.requireMemories().entries()) {
+      if (needle === '' || row.text.toLocaleLowerCase().includes(needle)
+        || row.tags.some(tag => tag.includes(needle))) matching.push(snapshot(id, row))
+    }
+    return { records: matching.sort(byRecent).slice(0, resolvedLimit), total: matching.length }
   }
 
   /**

@@ -174,6 +174,7 @@ import {
   agentsLines,
   contextLines,
   jobsLines,
+  memoryLines,
   openStaticDialog,
   settingsLines,
   writeExport,
@@ -537,7 +538,7 @@ function createTuiChatInternal(
     { command: '/new', description: 'start another session in this project' },
     { command: '/sessions', description: 'browse complete history' },
     { command: '/model', description: 'switch the model' },
-    { command: '/memory', description: 'toggle session memory' },
+    { command: '/memory', description: 'review or toggle memory' },
     { command: '/help', description: 'list every command' },
   ]
   const header = new HeaderComponent(
@@ -1838,7 +1839,7 @@ function createTuiChatInternal(
   }
 
   let switchOverlay: TuiOverlaySession | undefined
-  const showSessionSwitcher = (): void => {
+  const showSessionSwitcher = (query = ''): void => {
     const items = sessionLayout?.sessionList.getItems() ?? []
     if (items.length <= 1) {
       showTransientNotice('No other active session.')
@@ -1860,6 +1861,7 @@ function createTuiChatInternal(
           activateSession(SessionId(id))
         },
         () => { void session.close() },
+        query,
       ),
       options: { width: resolved.detailsDialogWidth, maxHeight: resolved.questionDialogMaxHeight },
     }, 'inline')
@@ -1888,15 +1890,12 @@ function createTuiChatInternal(
     const items = sessionLayout?.sessionList.getItems() ?? []
     const index = /^\d+$/u.test(argument) ? Number.parseInt(argument, 10) - 1 : -1
     const byIndex = index >= 0 ? items[index] : undefined
-    const exact = items.filter(item => item.id === argument || item.title.toLowerCase() === normalized)
-    const selected = byIndex ?? (exact.length === 1 ? exact[0] : undefined)
+    const byId = items.find(item => item.id === argument)
+    const exact = items.filter(item => item.title.toLowerCase() === normalized)
+    const selected = byIndex ?? byId ?? (exact.length === 1 ? exact[0] : undefined)
     if (selected === undefined) {
-      appendNotice(
-        exact.length > 1
-          ? `Active session title "${displayText(argument)}" is ambiguous; use its number.`
-          : `Unknown active session "${displayText(argument)}". Use /switch to list active sessions.`,
-        'warning',
-      )
+      // Partial and ambiguous queries always require an explicit choice.
+      showSessionSwitcher(argument)
       return
     }
     activateSession(SessionId(selected.id))
@@ -2473,8 +2472,8 @@ function createTuiChatInternal(
     })
     commandCtx.commands.register({
       name: 'memory',
-      description: 'Show or set long-term memory for this session',
-      input: { hint: '[on|off]' },
+      description: 'Review saved text or tags locally, or toggle recall for this session',
+      input: { hint: '[on|off|list|search <text or tag>]' },
       handler: async ({ rawInput }) => {
         const memory = memoryService()
         if (memory === undefined) {
@@ -2486,8 +2485,15 @@ function createTuiChatInternal(
           showTransientNotice(`Memory is ${memory.isEnabled(agent.session.id) ? 'on' : 'off'} for this session.`)
           return { kind: 'success' }
         }
+        const search = /^search\s+(.+)$/isu.exec(rawInput.trim())
+        if (value === 'list' || search !== null) {
+          const query = search?.[1]?.trim() ?? ''
+          const lines = () => memoryLines(memory, query, palette)
+          openStaticDialog(insights, query ? 'Memory search' : 'Saved memories', lines(), lines)
+          return { kind: 'success' }
+        }
         if (value !== 'on' && value !== 'off') {
-          appendNotice('Usage: /memory [on|off]', 'warning')
+          appendNotice('Usage: /memory [on|off|list|search <text or tag>]', 'warning')
           return { kind: 'success' }
         }
         const targetAgent = agent
@@ -2548,8 +2554,8 @@ function createTuiChatInternal(
     })
     commandCtx.commands.register({
       name: 'switch',
-      description: 'Switch among active workspace sessions',
-      input: { hint: '[next|previous|number|title]' },
+      description: 'Switch or filter active sessions by title, workspace or ID',
+      input: { hint: '[next|previous|number|query]' },
       handler: ({ rawInput }) => { runSessionSwitch(rawInput); return { kind: 'success' } },
     })
     commandCtx.commands.register({

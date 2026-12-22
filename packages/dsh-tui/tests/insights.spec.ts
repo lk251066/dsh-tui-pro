@@ -2,12 +2,25 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { agentsLines, jobsLines, settingsLines, writeExport } from '../src/chat/insights.ts'
+import { agentsLines, jobsLines, memoryLines, settingsLines, writeExport } from '../src/chat/insights.ts'
 import { createPalette } from '../src/components/theme.ts'
 
 const plain = createPalette(false, 'dark')
 
 describe('insight commands', () => {
+  it('escapes saved text and tags and indicates when local results are capped', () => {
+    const view = memoryLines({
+      browse: () => ({
+        total: 24,
+        records: [{ id: 'id' as never, text: 'test\x1b[2J', tags: ['tag\x1b[31m'], createdAt: 0, updatedAt: 0 }],
+      }),
+    }, '', plain).join('\n')
+    expect(view).toContain('1 of 24')
+    expect(view).toContain('/memory search')
+    expect(view).not.toContain('\x1b')
+    expect(view).toContain('test\\x1b[2J')
+  })
+
   it('reads the rc.6 settings documentPath getter as a property', () => {
     let getterReads = 0
     const settings = {
